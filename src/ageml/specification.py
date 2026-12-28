@@ -14,6 +14,7 @@ from pydantic import (
     PlainSerializer,
     Tag,
     ValidationError,
+    model_validator,
 )
 from ruamel.yaml import YAML
 from ruamel.yaml.constructor import DuplicateKeyError
@@ -102,13 +103,83 @@ class Budget(Record):
     planning_seconds: float = Field(default=10.0, gt=0)
 
 
+class Seeds(Record):
+    planning: int = 0
+
+
+class Atom(Record):
+    """True when the step is present and, if `use` is given, selects one of those candidates."""
+
+    step: str
+    use: tuple[str, ...] = ()
+
+
+class Bounds(Record):
+    """An inclusive interval over a data fact."""
+
+    min: float | None = None
+    max: float | None = None
+
+    @model_validator(mode="after")
+    def _bounded(self) -> "Bounds":
+        if self.min is None and self.max is None:
+            raise ValueError("declare min or max")
+        return self
+
+    def contains(self, value: float) -> bool:
+        return (self.min is None or self.min <= value) and (self.max is None or value <= self.max)
+
+
+class DataCondition(Record):
+    """Conjunction over facts of the development data; fields mirror DataProfile."""
+
+    rows: Bounds | None = None
+    numeric_features: Bounds | None = None
+    categorical_features: Bounds | None = None
+    columns_with_missing: Bounds | None = None
+    max_categories: Bounds | None = None
+    classes: Bounds | None = None
+    minority_fraction: Bounds | None = None
+
+    def declared(self) -> Iterator[tuple[str, Bounds]]:
+        for name in type(self).model_fields:
+            if (bounds := getattr(self, name)) is not None:
+                yield name, bounds
+
+
+class Condition(Record):
+    """Conjunction of step, data and natural-language conditions; empty means always."""
+
+    steps: tuple[Atom, ...] = ()
+    data: DataCondition = DataCondition()
+    semantic: str | None = Field(default=None, min_length=1)
+
+
+class Rule(Record):
+    """When the condition applies, every required atom holds and no forbidden atom does."""
+
+    id: str = Field(min_length=1)
+    when: Condition = Condition()
+    require: tuple[Atom, ...] = ()
+    forbid: tuple[Atom, ...] = ()
+    soft: bool = False
+
+    @model_validator(mode="after")
+    def _consequential(self) -> "Rule":
+        if not self.require and not self.forbid:
+            raise ValueError("declare require or forbid")
+        return self
+
+
 class Specification(Record):
     version: Literal[1]
     task: Task
     columns: ColumnRoles
     evaluation: EvaluationPlan
     budget: Budget = Budget()
+    seeds: Seeds = Seeds()
     pipeline: tuple[Stage, ...] = Field(min_length=1)
+    constraints: tuple[Rule, ...] = ()
 
 
 def load_specification(source: str | Path) -> Specification:
@@ -201,6 +272,34 @@ def _defects(spec: Specification) -> Iterator[Issue]:
                 route_kinds = yield from _step_defects(step, where, seen, route_kinds, None)
             produced |= route_kinds
         kinds = produced | (kinds if stage.optional else set())
+    yield from _rule_defects(spec)
+
+
+def _rule_defects(spec: Specification) -> Iterator[Issue]:
+    uses: dict[str, set[str]] = {}
+    for stage in spec.pipeline:
+        for step in (stage, *(step for route in stage.routes for step in route.steps)):
+            uses[step.id] = {candidate.use for candidate in step.candidates}
+    seen: set[str] = set()
+    for index, rule in enumerate(spec.constraints):
+        path = f"constraints.{index}"
+        yield from _identity_defects(rule.id, path, seen)
+        located = {"when.steps": rule.when.steps, "require": rule.require, "forbid": rule.forbid}
+        for field, atoms in located.items():
+            for position, atom in enumerate(atoms):
+                where = f"{path}.{field}.{position}"
+                if atom.step not in uses:
+                    yield Issue(path=f"{where}.step", message=f"unknown step {atom.step!r}")
+                    continue
+                for u, use in enumerate(atom.use):
+                    if use not in uses[atom.step]:
+                        message = f"{use} is not a candidate of {atom.step!r}"
+                        yield Issue(path=f"{where}.use.{u}", message=message)
+        if spec.task != "classification":
+            for name, _ in rule.when.data.declared():
+                if name in ("classes", "minority_fraction"):
+                    message = "this fact exists only for classification"
+                    yield Issue(path=f"{path}.when.data.{name}", message=message)
 
 
 def _column_defects(columns: ColumnRoles) -> Iterator[Issue]:

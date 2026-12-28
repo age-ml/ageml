@@ -11,6 +11,8 @@ packaged examples in `src/ageml/resources/examples` are validated by the test su
 | `columns` | Column roles; every data column must be declared |
 | `evaluation` | `metric`, `split_seed`, `test_fraction`, `validation_fraction` |
 | `budget` | `trials`, `plans`, `planning_seconds` |
+| `seeds` | `planning`: selects which plans are proposed, and in which order |
+| `constraints` | Rules every plan must satisfy, or should if `soft` |
 | `pipeline` | Ordered stages; the last one selects the estimator |
 
 ## Columns
@@ -38,3 +40,38 @@ feature_range: [[0, 1], [-1, 1]]           # choices of a tuple-valued parameter
 Values must already have the parameter's native type: `'10'` is not an integer. An integer
 literal is accepted where a float is expected. Seeds such as `random_state` belong to
 AGE-ML and cannot be declared.
+
+## Constraints
+
+~~~yaml
+constraints:
+  - id: small-mlp-needs-scaling
+    when:
+      steps: [{step: model, use: [mlp_classifier@1]}]
+      data: {rows: {max: 1000}}
+    require: [{step: scaler}]
+  - id: prefer-minmax
+    soft: true
+    require: [{step: scaler, use: [min_max_scaler@1]}]
+~~~
+
+An atom `{step, use}` holds when the step is present and, if `use` is given, selects one of
+those candidates. A rule applies when every condition in `when` holds; it then needs every
+`require` atom to hold and no `forbid` atom to. Forbidding one candidate therefore leaves
+its siblings available.
+
+`data` compares facts about the development rows (never the test rows) with inclusive
+bounds: `rows`, `numeric_features`, `categorical_features`, `columns_with_missing`,
+`max_categories`, `classes` and `minority_fraction`.
+
+`semantic` states a condition in natural language. While unresolved it is *unknown*: a plan
+is admitted only if the rule would be satisfied either way.
+
+Soft rules order plans, those meeting all of them first, and never exclude one.
+
+## Planning
+
+At most `budget.plans` plans are proposed within `budget.planning_seconds`. The report says
+whether the space is `complete`, `bounded` by the plan limit, `truncated` by the deadline or
+`unsatisfiable`, naming the conflicting rules. `seeds.planning` reproduces the proposal
+order; the sample is not claimed to be uniform.

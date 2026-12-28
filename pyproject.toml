@@ -79,8 +79,8 @@ strict = true
 plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
-# scikit-learn ships no type information.
-module = ["sklearn.*"]
+# These libraries ship no type information.
+module = ["sklearn.*", "z3.*"]
 ignore_missing_imports = true
 
 [tool.ruff]

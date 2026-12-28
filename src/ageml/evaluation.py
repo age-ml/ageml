@@ -22,8 +22,8 @@ from ageml.domain import (
     EvaluationPlan,
     Fold,
     Partition,
-    PipelinePlan,
     Prediction,
+    Task,
     digest,
 )
 from ageml.factory import BuildContext, Estimator
@@ -51,12 +51,12 @@ def snapshot(data: pd.DataFrame, columns: ColumnRoles) -> DatasetSnapshot:
     )
 
 
-def partition(target: pd.Series, plan: PipelinePlan, evaluation: EvaluationPlan) -> Partition:
+def partition(target: pd.Series, task: Task, evaluation: EvaluationPlan) -> Partition:
     """Reserve test rows first, then split the remaining development rows."""
     labels = target.to_numpy()
 
     def split(rows: Any, fraction: float) -> tuple[Any, Any]:
-        stratify = labels[rows] if plan.task == "classification" else None
+        stratify = labels[rows] if task == "classification" else None
         kept, held = train_test_split(
             rows, test_size=fraction, random_state=evaluation.split_seed, stratify=stratify
         )

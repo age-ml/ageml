@@ -9,7 +9,6 @@ import pandas as pd
 
 from ageml.compilation import (
     assign_seeds,
-    build_plan,
     render,
     validate_bindings,
     validate_plan,
@@ -30,6 +29,7 @@ from ageml.domain import (
 )
 from ageml.evaluation import fit_predict, partition, score, snapshot
 from ageml.factory import BuildContext
+from ageml.planning import PlanningReport, enumerate_plans, profile
 from ageml.registry import METRICS
 from ageml.specification import Specification, SpecificationError, data_defects, preflight
 from ageml.store import RunStore
@@ -50,38 +50,44 @@ class RunResult:
     trial: TrialSpec
     trial_result: TrialResult
     specification: Specification | None = None
+    planning: PlanningReport | None = None
 
     @property
     def run_id(self) -> str:
         return self.directory.name
 
 
-def run(data: pd.DataFrame, specification: Specification, *, runs_dir: Path) -> RunResult:
-    """Validate data against a specification, resolve its single configuration and execute it."""
+def plan(data: pd.DataFrame, specification: Specification) -> PlanningReport:
+    """Enumerate admissible plans from facts about the development rows only."""
     preflight(specification, data)
-    steps = [
-        step
-        for stage in specification.pipeline
-        for step in (
-            [step for route in stage.routes for step in route.steps] if stage.routes else [stage]
-        )
-    ]
-    if any(step.optional or len(step.candidates) > 1 for step in steps):
-        raise ValueError("choosing between candidates or optional steps needs a planner (S3)")
-    plan = build_plan(specification, {step.id: step.candidates[0].use for step in steps})
+    split = partition(
+        data[specification.columns.target], specification.task, specification.evaluation
+    )
+    development = data.iloc[list(split.development)]
+    return enumerate_plans(specification, profile(specification, development))
+
+
+def run(data: pd.DataFrame, specification: Specification, *, runs_dir: Path) -> RunResult:
+    """Plan a specification and execute its first proposed pipeline."""
+    planning = plan(data, specification)
+    if not planning.plans:
+        rules = ", ".join(planning.conflicting_rules) or "none"
+        raise ValueError(f"no admissible plan ({planning.status}); conflicting rules: {rules}")
+    chosen = planning.plans[0].plan
     bindings = []
-    for declared in plan.domains:
+    for declared in chosen.domains:
         if not isinstance(declared.domain, Choices) or len(declared.domain.values) > 1:
             raise ValueError(f"{declared.key} has several values; searching them comes with S4")
         bindings.append(Binding(key=declared.key, value=declared.domain.values[0]))
     return run_plan(
         data,
         columns=specification.columns,
-        plan=plan,
+        plan=chosen,
         bindings=tuple(bindings),
         evaluation=specification.evaluation,
         runs_dir=runs_dir,
         specification=specification,
+        planning=planning,
     )
 
 
@@ -95,6 +101,7 @@ def run_plan(
     bindings: tuple[Binding, ...] = (),
     estimator_seed: int = 0,
     specification: Specification | None = None,
+    planning: PlanningReport | None = None,
 ) -> RunResult:
     """Execute one explicit plan and persist its complete provenance in a new run directory."""
     validate_plan(plan)
@@ -105,7 +112,7 @@ def run_plan(
     if issues := list(data_defects(plan.task, columns, data)):
         raise SpecificationError(issues)
     dataset = snapshot(data, columns)
-    split = partition(data[columns.target], plan, evaluation)
+    split = partition(data[columns.target], plan.task, evaluation)
     environment = Environment(
         python=platform.python_version(),
         platform=platform.platform(),
@@ -136,6 +143,7 @@ def run_plan(
             "trial": trial,
         }
         | ({"specification": specification} if specification else {})
+        | ({"planning": planning} if planning else {})
     )
     (fold,) = split.folds
     features = data[list(columns.features)]
@@ -176,6 +184,7 @@ def load_run(directory: Path) -> RunResult:
         trial=store.load("trial", TrialSpec),
         trial_result=store.load("result", TrialResult),
         specification=store.find("specification", Specification),
+        planning=store.find("planning", PlanningReport),
     )
 
 

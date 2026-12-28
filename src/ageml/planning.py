@@ -1,0 +1,203 @@
+"""Bounded, seeded production of admissible plans with an independently checked solver."""
+
+import random
+import time
+from collections.abc import Callable
+from typing import Any, Literal
+
+import pandas as pd
+import z3
+
+from ageml.compilation import build_plan, validate_plan
+from ageml.domain import DataProfile, PipelinePlan, Record
+from ageml.rules import Outcome, Slot, admissible, data_holds, judge, slots
+from ageml.specification import Atom, Rule, Specification
+
+
+class Choice(Record):
+    step_id: str
+    candidate_id: str | None
+
+
+class RuleOutcome(Record):
+    rule_id: str
+    outcome: Outcome
+
+
+class PlannedPipeline(Record):
+    plan: PipelinePlan
+    selection: tuple[Choice, ...]
+    outcomes: tuple[RuleOutcome, ...]
+
+
+class PlanningReport(Record):
+    """Plans in proposal order. The order is a seeded sample, not a uniform one."""
+
+    status: Literal["complete", "bounded", "truncated", "unsatisfiable"]
+    plans: tuple[PlannedPipeline, ...]
+    profile: DataProfile
+    conflicting_rules: tuple[str, ...] = ()
+    unresolved_rules: tuple[str, ...] = ()
+
+
+def profile(spec: Specification, development: pd.DataFrame) -> DataProfile:
+    """Summarize development rows; callers must have removed the test partition."""
+    columns = spec.columns
+    features = development[list(columns.features)]
+    shares = None
+    if spec.task == "classification":
+        shares = development[columns.target].value_counts(normalize=True)
+    return DataProfile(
+        rows=len(development),
+        numeric_features=len(columns.numeric),
+        categorical_features=len(columns.categorical),
+        columns_with_missing=int(features.isna().any().sum()),
+        max_categories=max((int(features[n].nunique()) for n in columns.categorical), default=0),
+        classes=None if shares is None else len(shares),
+        minority_fraction=None if shares is None else float(shares.min()),
+    )
+
+
+class _Deadline(Exception):
+    pass
+
+
+class _Solver:
+    """Z3 translation of the rule semantics over one Boolean per step option."""
+
+    def __init__(self, spec: Specification, facts: DataProfile, remaining: Callable[[], float]):
+        self.slots = list(slots(spec))
+        self.remaining = remaining
+        self.solver: Any = z3.Solver()
+        self.phase: tuple[Any, ...] = ()
+        self.options: dict[tuple[str, str | None], Any] = {
+            (slot.step_id, option): z3.Bool(f"{index}/{position}")
+            for index, slot in enumerate(self.slots)
+            for position, option in enumerate(slot.options)
+        }
+        for slot in self.slots:
+            self._structure(slot)
+        rules = [rule for rule in spec.constraints if data_holds(rule, facts)]
+        self.soft = [self._translate(rule) for rule in rules if rule.soft]
+        for rule in rules:
+            if not rule.soft:
+                self.solver.assert_and_track(self._translate(rule), f"rule/{rule.id}")
+
+    def _structure(self, slot: Slot) -> None:
+        self.solver.add(z3.PbEq([(self.options[slot.step_id, o], 1) for o in slot.options], 1))
+        if slot.parent is None or None not in slot.options:
+            return
+        omitted = self.options[slot.step_id, None]
+        parent_omitted = self.options.get((slot.parent, None), z3.BoolVal(False))
+        self.solver.add(z3.Implies(parent_omitted, omitted))
+        if not slot.optional:
+            self.solver.add(z3.Implies(omitted, parent_omitted))
+
+    def _atom(self, atom: Atom) -> Any:
+        return z3.Or(
+            [
+                variable
+                for (step, option), variable in self.options.items()
+                if step == atom.step and option is not None and (not atom.use or option in atom.use)
+            ]
+        )
+
+    def _translate(self, rule: Rule) -> Any:
+        # An unresolved semantic condition is assumed to apply, so it can never relax a rule.
+        return z3.Implies(
+            z3.And([self._atom(atom) for atom in rule.when.steps]),
+            z3.And(
+                [self._atom(atom) for atom in rule.require]
+                + [z3.Not(self._atom(atom)) for atom in rule.forbid]
+            ),
+        )
+
+    def satisfiable(self, *assumptions: Any) -> bool:
+        remaining = self.remaining()
+        if remaining <= 0:
+            raise _Deadline
+        self.solver.set("timeout", max(1, int(remaining * 1000)))
+        answer = self.solver.check(*self.phase, *assumptions)
+        if answer == z3.unknown:
+            raise _Deadline
+        return bool(answer == z3.sat)
+
+    def sample(self, rng: random.Random) -> dict[str, str | None] | None:
+        """Fix steps in random order to random feasible options, independently of Z3 heuristics."""
+        if not self.satisfiable():
+            return None
+        fixed: list[Any] = []
+        chosen: dict[str, str | None] = {}
+        for slot in rng.sample(self.slots, len(self.slots)):
+            for option in rng.sample(slot.options, len(slot.options)):
+                variable = self.options[slot.step_id, option]
+                if self.satisfiable(*fixed, variable):
+                    fixed.append(variable)
+                    chosen[slot.step_id] = option
+                    break
+        self.solver.add(z3.Not(z3.And(fixed)))
+        return {slot.step_id: chosen[slot.step_id] for slot in self.slots}
+
+    def prefer(self, active: bool) -> None:
+        """Restrict the following samples to those meeting every soft rule, or lift that."""
+        preferred = z3.Bool("preferred")
+        self.solver.add(z3.Implies(preferred, z3.And(self.soft)))
+        self.phase = (preferred,) if active else ()
+
+    def conflicting_rules(self) -> tuple[str, ...]:
+        """Rules of the latest unsatisfiable core."""
+        names = (str(name) for name in self.solver.unsat_core())
+        return tuple(sorted(name.removeprefix("rule/") for name in names))
+
+
+def enumerate_plans(
+    spec: Specification, facts: DataProfile, *, clock: Callable[[], float] = time.monotonic
+) -> PlanningReport:
+    """Propose admissible plans, those meeting every soft rule first, within the budget."""
+    deadline = clock() + spec.budget.planning_seconds
+    rng = random.Random(spec.seeds.planning)
+    plans: list[PlannedPipeline] = []
+    conflicts: tuple[str, ...] = ()
+    status: Literal["complete", "bounded", "truncated", "unsatisfiable"] = "complete"
+    solver = _Solver(spec, facts, lambda: deadline - clock())
+    try:
+        if not solver.satisfiable():
+            status, conflicts = "unsatisfiable", solver.conflicting_rules()
+        for preferring in (True, False) if solver.soft else (False,):
+            if status != "complete":
+                break
+            solver.prefer(preferring)
+            while (selection := solver.sample(rng)) is not None:
+                if len(plans) == spec.budget.plans:
+                    status = "bounded"
+                    break
+                plans.append(_planned(spec, selection, facts))
+    except _Deadline:
+        status = "truncated"
+    unresolved = (r.id for r in spec.constraints if r.when.semantic and data_holds(r, facts))
+    return PlanningReport(
+        status=status,
+        plans=tuple(plans),
+        profile=facts,
+        conflicting_rules=conflicts,
+        unresolved_rules=tuple(unresolved),
+    )
+
+
+def _planned(
+    spec: Specification, selection: dict[str, str | None], facts: DataProfile
+) -> PlannedPipeline:
+    if not admissible(spec, selection, facts):
+        raise RuntimeError(f"the solver proposed an inadmissible selection: {selection}")
+    plan = build_plan(spec, selection)
+    validate_plan(plan)
+    return PlannedPipeline(
+        plan=plan,
+        selection=tuple(
+            Choice(step_id=step, candidate_id=chosen) for step, chosen in selection.items()
+        ),
+        outcomes=tuple(
+            RuleOutcome(rule_id=rule.id, outcome=judge(rule, selection, facts))
+            for rule in spec.constraints
+        ),
+    )

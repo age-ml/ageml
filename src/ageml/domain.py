@@ -152,6 +152,18 @@ class DatasetSnapshot(Record):
     rows: int
 
 
+class DataProfile(Record):
+    """Aggregate facts about development rows, usable by declarative rules."""
+
+    rows: int
+    numeric_features: int
+    categorical_features: int
+    columns_with_missing: int
+    max_categories: int
+    classes: int | None
+    minority_fraction: float | None
+
+
 class EvaluationPlan(Record):
     metric: str
     split_seed: int = 0
@@ -167,6 +179,11 @@ class Fold(Record):
 class Partition(Record):
     test: tuple[int, ...] = Field(min_length=1)
     folds: tuple[Fold, ...] = Field(min_length=1)
+
+    @property
+    def development(self) -> tuple[int, ...]:
+        """Every row that search may inspect, in position order."""
+        return tuple(sorted({row for f in self.folds for row in f.train + f.validation}))
 
 
 class CodeRevision(Record):
