@@ -1,0 +1,17 @@
+"""Pipeline factory rendered by AGE-ML."""
+
+from sklearn.pipeline import Pipeline
+{% for module, name in imports -%}
+from {{ module }} import {{ name }}
+{% endfor %}
+from ageml.factory import BuildContext, Estimator
+
+
+def build_pipeline(context: BuildContext) -> Estimator:
+    return Pipeline(
+        [
+{%- for node_id, item in steps %}
+            ({{ node_id | tojson }}, {{ item.name }}(**context.arguments({{ node_id | tojson }}))),
+{%- endfor %}
+        ]
+    )

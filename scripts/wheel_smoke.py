@@ -64,27 +64,6 @@ def main() -> int:
         environment = temporary / "runtime"
         working = temporary / "work"
         working.mkdir()
-        constraints = temporary / "runtime-requirements.txt"
-        run(
-            [
-                uv,
-                "export",
-                "--offline",
-                "--locked",
-                "--python",
-                sys.executable,
-                "--no-default-groups",
-                "--no-dev",
-                "--no-emit-project",
-                "--no-hashes",
-                "--format",
-                "requirements.txt",
-                "--output-file",
-                str(constraints),
-            ],
-            root,
-            env,
-        )
         run(
             [
                 uv,
@@ -102,7 +81,21 @@ def main() -> int:
         wheels = list(wheel_dir.glob("*.whl"))
         if len(wheels) != 1:
             raise RuntimeError(f"Expected exactly one wheel, found {len(wheels)}")
-        run([uv, "venv", "--offline", "--python", sys.executable, str(environment)], working, env)
+        # The lock supplies the exact runtime dependencies without consulting an index.
+        run(
+            [
+                uv,
+                "sync",
+                "--offline",
+                "--locked",
+                "--python",
+                sys.executable,
+                "--no-default-groups",
+                "--no-install-project",
+            ],
+            root,
+            env | {"UV_PROJECT_ENVIRONMENT": str(environment)},
+        )
         executables = environment / ("Scripts" if os.name == "nt" else "bin")
         python = executables / ("python.exe" if os.name == "nt" else "python")
         run(
@@ -111,10 +104,9 @@ def main() -> int:
                 "pip",
                 "install",
                 "--offline",
+                "--no-deps",
                 "--python",
                 str(python),
-                "--constraints",
-                str(constraints),
                 str(wheels[0]),
             ],
             working,

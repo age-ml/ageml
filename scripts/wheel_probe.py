@@ -1,4 +1,4 @@
-"""Probe a wheel installation using only the Python standard library."""
+"""Probe a wheel installation using only the wheel and its runtime dependencies."""
 
 from __future__ import annotations
 
@@ -9,6 +9,25 @@ import importlib.util
 import json
 import sys
 from pathlib import Path
+
+
+def run_pipeline() -> None:
+    """Execute and recover one offline pipeline in the current directory."""
+    pandas = importlib.import_module("pandas")
+    api = importlib.import_module("ageml.api")
+    domain = importlib.import_module("ageml.domain")
+    candidates = ("simple_imputer@1", "standard_scaler@1", "logistic_regression@1")
+    nodes = tuple(domain.PlanNode(node_id=c.split("@")[0], candidate_id=c) for c in candidates)
+    result = api.run(
+        pandas.DataFrame({"x": [float(i) for i in range(40)], "y": ["a"] * 20 + ["b"] * 20}),
+        target="y",
+        plan=domain.PipelinePlan(task="classification", nodes=nodes),
+        evaluation=domain.EvaluationPlan(metric="accuracy", split_seed=0),
+        runs_dir=Path("runs"),
+    )
+    if api.load_run(result.directory) != result or result.trial_result.score < 0.5:
+        raise RuntimeError("The installed wheel could not run and recover a pipeline")
+    print(f"Pipeline ran from the installed wheel: {result.trial_result.score:.2f}")
 
 
 def main() -> int:
@@ -39,6 +58,7 @@ def main() -> int:
             raise RuntimeError(
                 f"Development dependency leaked into wheel environment: {development_module}"
             )
+    run_pipeline()
     print(
         f"Verified installed package, typing marker and resources: {distribution} {actual_version}"
     )

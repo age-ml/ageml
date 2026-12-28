@@ -2,26 +2,36 @@
 
 A clean reimplementation of specification-driven agentic AutoML.
 
-This checkout prepares **S0: repository bootstrap**. Implemented behavior is package
-identity, packaged resources and the help/version CLI. The first pipeline implementation
-is the next tested slice.
+Implemented so far: one explicit, template-built classification pipeline, executed and
+persisted through the public Python API (roadmap stage S1).
 
-## Finish the delivered bootstrap
+~~~python
+from pathlib import Path
 
-The archive's outer bootstrap.py resolves the lockfiles, generates CI, runs the
-quality gates and creates the initial commits. Run it from the archive root:
+from ageml.api import load_run, run
+from ageml.domain import EvaluationPlan, PipelinePlan, PlanNode
 
-~~~bash
-python3 bootstrap.py
+result = run(
+    frame,  # a pandas DataFrame
+    target="label",
+    plan=PipelinePlan(
+        task="classification",
+        nodes=(
+            PlanNode(node_id="imputer", candidate_id="simple_imputer@1"),
+            PlanNode(node_id="scaler", candidate_id="standard_scaler@1"),
+            PlanNode(node_id="classifier", candidate_id="logistic_regression@1"),
+        ),
+    ),
+    evaluation=EvaluationPlan(metric="accuracy", split_seed=7),
+    runs_dir=Path("runs"),
+)
+print(result.trial_result.score)  # validation evidence; test rows stay reserved
+assert load_run(result.directory) == result
 ~~~
-
-It uses Giovanni Ciatto <giovanni.ciatto@unibo.it> as bootstrap author and committer.
-The source archive has no initial commits because the package registries were blocked
-in the preparation environment. See the outer PREPARATION_STATUS.json.
 
 ## Develop
 
-After bootstrap, use Python 3.12 and uv:
+Use Python 3.12 and uv:
 
 ~~~bash
 uv sync --locked
@@ -54,7 +64,7 @@ uv run poe install-hooks
 
 - [Architecture](docs/architecture.md): ownership, boundaries and scientific contracts.
 - [Complete reimplementation plan](docs/reimplementation-plan.md): ordered TDD stages.
-- [Next slice](docs/next-step.md): the acceptance test for one deterministic pipeline.
+- [Next slice](docs/next-step.md): strict specifications and qualified bindings.
 - [Provenance](docs/provenance.md) and [reuse ledger](docs/reuse-ledger.md).
 - [Release policy](docs/releases.md).
 

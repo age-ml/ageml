@@ -32,8 +32,12 @@ dependent work. Independent testing follows a frozen winner and exact refitted m
 | adapters | Persistence, workers, providers, tracking and schedulers |
 | api / cli | User operations through the same application services |
 
-Create these modules as their first behavior arrives. S0 contains only package
-identity, resources and the CLI information surface.
+Create these modules as their first behavior arrives. S1 introduced domain, factory
+(the data-free source contract), registry, compilation, evaluation, store and api.
+`import ageml` stays free of scientific dependencies; users import `ageml.api`.
+
+Each run owns one directory: `state.sqlite` holds the authoritative records and
+`artifacts/` the content-addressed files they reference, staged before the commit.
 
 The coordinator owns local SQLite state and immutable artifact references. Tracking
 is an observer. The benchmark repository consumes distributions through the public
