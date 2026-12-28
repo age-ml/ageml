@@ -110,6 +110,7 @@ class Budget(Record):
 class Seeds(Record):
     planning: int = 0
     estimator: tuple[Annotated[int, Field(ge=0)], ...] = Field(default=(0,), min_length=1)
+    final: Annotated[int, Field(ge=0)] | None = None  # defaults to the first estimator seed
 
     @model_validator(mode="after")
     def _distinct(self) -> "Seeds":
@@ -400,7 +401,7 @@ def preflight(spec: Specification, data: pd.DataFrame) -> None:
 
 
 def data_defects(task: Task, columns: ColumnRoles, data: pd.DataFrame) -> Iterator[Issue]:
-    for role in ("group", "time", "sample_weight", "sensitive"):
+    for role in ("sample_weight", "sensitive"):
         if getattr(columns, role):
             yield Issue(path=f"columns.{role}", message="this role is not supported yet")
     located = {"columns.target": columns.target}

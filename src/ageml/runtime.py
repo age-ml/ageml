@@ -22,15 +22,24 @@ from ageml.domain import (
     TrialSpec,
 )
 from ageml.evaluation import judge_output
+from ageml.registry import METRICS
 from ageml.reports import Request, fold_status
 from ageml.search import Proposal
 from ageml.store import AttemptState, RunState, RunStore
 from ageml.worker import Job
 
+REFIT_FITS = 1  # always reserved, so a search cannot consume the final refit
 logger = logging.getLogger(__name__)
 
 type EventKind = Literal[
-    "configuration-admitted", "attempt-started", "attempt-succeeded", "attempt-failed", "run-ended"
+    "configuration-admitted",
+    "attempt-started",
+    "attempt-succeeded",
+    "attempt-failed",
+    "run-ended",
+    "winner-selected",
+    "model-frozen",
+    "test-ended",
 ]
 
 
@@ -142,9 +151,9 @@ class Coordinator:
         return None
 
     def _affordable(self, fits: int) -> bool:
-        """Queued work already holds its reservation; attempts have consumed theirs."""
+        """Queued work and the refit hold reservations; attempts have consumed theirs."""
         limit = self.request.budget.fits
-        return limit is None or self.fits + len(self.queue) + fits <= limit
+        return limit is None or self.fits + len(self.queue) + fits + REFIT_FITS <= limit
 
     def _admit(self, proposals: Iterator[Proposal]) -> bool:
         """Reserve a complete seed and fold group, or stop admitting."""
@@ -201,12 +210,15 @@ class Coordinator:
         fold, columns = self.partition.folds[task.fold], self.request.columns
         train = list(fold.train)
         Job(
-            source=task.source, bindings=task.trial.bindings + task.trial.seeds, columns=columns
+            source=task.source,
+            bindings=task.trial.bindings + task.trial.seeds,
+            columns=columns,
+            probabilities=METRICS[self.request.evaluation.metric].needs_probabilities,
         ).write(
             workspace,
-            self.features.iloc[train],
-            self.target.iloc[train],
-            self.features.iloc[list(fold.validation)],
+            train=self.features.iloc[train],
+            labels=self.target.iloc[train],
+            features=self.features.iloc[list(fold.validation)],
         )
         seconds = self.request.execution.fit_seconds
         if (limit := self.request.budget.run_seconds) is not None:
@@ -225,7 +237,7 @@ class Coordinator:
             if not isinstance(outcome, Failure):
                 rows = self.partition.folds[task.fold].validation
                 metric = self.request.evaluation.metric
-                judged = judge_output(metric, self.target, rows, outcome)
+                judged = judge_output(metric, self.target, rows, self.partition.classes, outcome)
             else:
                 judged = outcome
             if isinstance(judged, Failure):
@@ -259,13 +271,7 @@ class Coordinator:
             self.queue.appendleft(task)
 
     def _recover(self) -> None:
-        """Abandon attempts of a dead coordinator and requeue only unfinished work."""
-        for attempt in self.store.attempts():
-            if attempt.state == "running":
-                message = "the coordinator stopped before committing an outcome"
-                failure = Failure(kind="infrastructure-failure", message=message)
-                self.store.fail(attempt.attempt_id, "abandoned", failure)
-                self.store.discard_workspace(attempt.attempt_id)
+        """Requeue only unfinished work of configurations that can still complete."""
         attempts = self.store.attempts()
         self.fits = len(attempts)
         for configuration in self.store.configurations():
@@ -286,9 +292,24 @@ class Coordinator:
                 self.queue.extend(tasks)
 
     def _emit(self, kind: EventKind, subject: str = "") -> None:
-        if self.observer is None:
-            return
-        try:
-            self.observer(Event(kind=kind, run_id=self.store.run_id, subject=subject))
-        except Exception:
-            logger.warning("observer failed on %s", kind, exc_info=True)
+        notify(self.observer, Event(kind=kind, run_id=self.store.run_id, subject=subject))
+
+
+def notify(observer: Observer | None, event: Event) -> None:
+    """Deliver an event; an observer's failure is logged and changes nothing else."""
+    if observer is None:
+        return
+    try:
+        observer(event)
+    except Exception:
+        logger.warning("observer failed on %s", event.kind, exc_info=True)
+
+
+def abandon_running(store: RunStore) -> None:
+    """Close the attempts a dead coordinator left open; their work was never accepted."""
+    for attempt in store.attempts():
+        if attempt.state == "running":
+            message = "the coordinator stopped before committing an outcome"
+            failure = Failure(kind="infrastructure-failure", message=message)
+            store.fail(attempt.attempt_id, "abandoned", failure)
+            store.discard_workspace(attempt.attempt_id)

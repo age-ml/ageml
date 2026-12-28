@@ -5,6 +5,7 @@ import platform
 from importlib.metadata import version
 from pathlib import Path
 from threading import Event as Flag
+from typing import cast
 
 import pandas as pd
 
@@ -19,17 +20,39 @@ from ageml.domain import (
     EvaluationPlan,
     Partition,
     PipelinePlan,
+    SelectionRecord,
 )
 from ageml.evaluation import partition, snapshot
+from ageml.finalization import Finalizer
 from ageml.planning import PlanningReport, enumerate_plans, profile
 from ageml.registry import METRICS
 from ageml.reports import Request, RunReport, read_run
-from ageml.runtime import Coordinator, Identities, Observer
+from ageml.runtime import (
+    Coordinator,
+    Event,
+    EventKind,
+    Identities,
+    Observer,
+    abandon_running,
+    notify,
+)
 from ageml.search import Proposal, grid
 from ageml.specification import Specification, SpecificationError, data_defects, preflight
 from ageml.store import RunStore
 
-__all__ = ["RunReport", "export_run", "load_run", "plan", "read_csv", "resume", "run", "run_plan"]
+__all__ = [
+    "RunReport",
+    "export_run",
+    "finalize",
+    "load_run",
+    "plan",
+    "read_csv",
+    "resume",
+    "run",
+    "run_plan",
+]
+
+SEARCHED = ("complete", "budget-exhausted")
 
 PACKAGES = ("age-ml", "numpy", "pandas", "scikit-learn", "scipy")
 
@@ -42,9 +65,7 @@ def read_csv(path: Path, specification: Specification) -> pd.DataFrame:
 def plan(data: pd.DataFrame, specification: Specification) -> PlanningReport:
     """Enumerate admissible plans from facts about the development rows only."""
     preflight(specification, data)
-    split = partition(
-        data[specification.columns.target], specification.task, specification.evaluation
-    )
+    split = partition(data, specification.columns, specification.task, specification.evaluation)
     development = data.iloc[list(split.development)]
     return enumerate_plans(specification, profile(specification, development))
 
@@ -57,8 +78,9 @@ def run(
     backend: Backend | None = None,
     observer: Observer | None = None,
     cancel: Flag | None = None,
+    finalize: bool = True,
 ) -> RunReport:
-    """Plan a specification and evaluate the configurations its budget allows."""
+    """Plan, search within budget and, unless told otherwise, finalize the winner."""
     planning = plan(data, specification)
     if not planning.plans:
         rules = ", ".join(planning.conflicting_rules) or "none"
@@ -73,7 +95,7 @@ def run(
     )
     next(grid([planned.plan for planned in planning.plans]))  # reject ranges before any output
     store = _create(data, request, runs_dir, specification, planning)
-    return _execute(store, backend, observer, cancel)
+    return _execute(store, backend, observer, cancel, finalize)
 
 
 def run_plan(
@@ -87,7 +109,7 @@ def run_plan(
     estimator_seed: int = 0,
     backend: Backend | None = None,
 ) -> RunReport:
-    """Evaluate one explicit configuration, without a specification or planning."""
+    """Evaluate one explicit configuration on validation data, without a specification."""
     validate_plan(plan)
     validate_bindings(plan, bindings)
     metric = METRICS.get(evaluation.metric)
@@ -104,7 +126,7 @@ def run_plan(
             "explicit": (Proposal(plan=plan, bindings=bindings),),
         }
     )
-    return _execute(_create(data, request, runs_dir, None, None), backend, None, None)
+    return _execute(_create(data, request, runs_dir, None, None), backend, None, None, False)
 
 
 def resume(
@@ -113,18 +135,30 @@ def resume(
     backend: Backend | None = None,
     observer: Observer | None = None,
     cancel: Flag | None = None,
+    finalize: bool = True,
 ) -> RunReport:
     """Continue a run from its directory, reusing every committed result."""
     store = RunStore.open(Path(directory))
-    if store.state()[0] == "complete":
-        with store.exclusive():
-            return read_run(store.directory)
+    with store.exclusive():
+        report = read_run(store.directory)
+    if report.settled if finalize else report.state == "complete":
+        return report
     recorded = store.load("environment", Environment)
     current = _environment(recorded.threads)
     if current != recorded:
         message = f"the environment changed since the run started: {recorded} is now {current}"
         raise ValueError(message)
-    return _execute(store, backend, observer, cancel)
+    return _execute(store, backend, observer, cancel, finalize)
+
+
+def finalize(
+    directory: Path, *, backend: Backend | None = None, observer: Observer | None = None
+) -> RunReport:
+    """Freeze, refit and test the winner of a finished search. The test opens only once."""
+    state = RunStore.open(Path(directory)).state()[0]
+    if state not in SEARCHED:
+        raise ValueError(f"the search is {state}; resume it before finalizing")
+    return resume(directory, backend=backend, observer=observer)
 
 
 def load_run(directory: Path) -> RunReport:
@@ -154,7 +188,7 @@ def _create(
     planning: PlanningReport | None,
 ) -> RunStore:
     """Commit everything a resumed coordinator needs, before any trial exists."""
-    split = partition(data[request.columns.target], request.task, request.evaluation)
+    split = partition(data, request.columns, request.task, request.evaluation)
     dataset = snapshot(data, request.columns)
     buffer = io.BytesIO()
     data.reset_index(drop=True).to_pickle(buffer)
@@ -174,7 +208,11 @@ def _create(
 
 
 def _execute(
-    store: RunStore, backend: Backend | None, observer: Observer | None, cancel: Flag | None
+    store: RunStore,
+    backend: Backend | None,
+    observer: Observer | None,
+    cancel: Flag | None,
+    finalize: bool,
 ) -> RunReport:
     request = store.load("request", Request)
     planning = store.find("planning", PlanningReport)
@@ -190,15 +228,22 @@ def _execute(
     proposals = (
         grid([planned.plan for planned in planning.plans]) if planning else iter(request.explicit)
     )
+    data = pd.read_pickle(io.BytesIO(content))
+    backend = backend or LocalBackend(request.execution.threads)
+    cancel = cancel or Flag()
+
+    def emit(kind: str) -> None:
+        notify(observer, Event(kind=cast(EventKind, kind), run_id=store.run_id))
+
     with store.exclusive():
-        Coordinator(
-            store,
-            request,
-            pd.read_pickle(io.BytesIO(content)),
-            split,
-            identities,
-            backend or LocalBackend(request.execution.threads),
-            observer,
-            cancel or Flag(),
-        ).run(proposals)
-        return read_run(store.directory)
+        abandon_running(store)
+        # A frozen winner closes the search for good.
+        if store.state()[0] not in SEARCHED and store.find("selection", SelectionRecord) is None:
+            Coordinator(store, request, data, split, identities, backend, observer, cancel).run(
+                proposals
+            )
+        report = read_run(store.directory)
+        if finalize and report.state in SEARCHED:
+            Finalizer(store, request, data, split, backend, cancel, emit).run(report.configurations)
+            report = read_run(store.directory)
+        return report

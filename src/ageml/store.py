@@ -7,6 +7,7 @@ import time
 from collections.abc import Iterator, Mapping
 from contextlib import closing, contextmanager
 from pathlib import Path
+from types import MappingProxyType
 from typing import Literal
 from uuid import uuid4
 
@@ -119,8 +120,11 @@ class RunStore:
             raise ValueError(f"artifact {name} is corrupted")
         return content
 
+    def workspace_path(self, attempt_id: str) -> Path:
+        return self._work / attempt_id
+
     def workspace(self, attempt_id: str) -> Path:
-        path = self._work / attempt_id
+        path = self.workspace_path(attempt_id)
         path.mkdir()
         return path
 
@@ -131,9 +135,13 @@ class RunStore:
 
     def commit(self, records: Mapping[str, Record]) -> None:
         """Commit singleton records atomically; an existing role is never overwritten."""
-        rows = [(role, r.fingerprint, r.canonical_payload()) for role, r in records.items()]
         with self._transaction() as connection:
-            connection.executemany("INSERT INTO records VALUES (?, ?, ?)", rows)
+            self._insert(connection, records)
+
+    @staticmethod
+    def _insert(connection: sqlite3.Connection, records: Mapping[str, Record]) -> None:
+        rows = [(role, r.fingerprint, r.canonical_payload()) for role, r in records.items()]
+        connection.executemany("INSERT INTO records VALUES (?, ?, ?)", rows)
 
     def load[R: Record](self, role: str, kind: type[R]) -> R:
         record = self.find(role, kind)
@@ -217,8 +225,14 @@ class RunStore:
                 raise ConflictError(message) from error
         return attempt_id
 
-    def succeed(self, attempt_id: str, result: FoldResult) -> None:
-        self._finish(attempt_id, "succeeded", None, result)
+    def succeed(
+        self,
+        attempt_id: str,
+        result: FoldResult | None,
+        records: Mapping[str, Record] = MappingProxyType({}),
+    ) -> None:
+        """Accept a result together with any singleton records it establishes."""
+        self._finish(attempt_id, "succeeded", None, result, records)
 
     def fail(self, attempt_id: str, state: AttemptState, failure: Failure) -> None:
         self._finish(attempt_id, state, failure, None)
@@ -229,6 +243,7 @@ class RunStore:
         state: AttemptState,
         failure: Failure | None,
         result: FoldResult | None,
+        records: Mapping[str, Record] = MappingProxyType({}),
     ) -> None:
         payloads = [r.canonical_payload() if r is not None else None for r in (failure, result)]
         with self._transaction() as connection:
@@ -244,6 +259,7 @@ class RunStore:
                 " WHERE attempt_id=?",
                 (state, *payloads, time.time(), attempt_id),
             )
+            self._insert(connection, records)
 
     def attempts(self) -> list[AttemptReport]:
         with closing(sqlite3.connect(self._database)) as connection:

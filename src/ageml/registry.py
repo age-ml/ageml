@@ -132,12 +132,15 @@ COMPONENTS = {
 class Metric:
     task: Task
     greater_is_better: bool
+    needs_probabilities: bool = False
 
 
 METRICS = {
     "accuracy": Metric("classification", True),
     "balanced_accuracy": Metric("classification", True),
     "f1_macro": Metric("classification", True),
+    "roc_auc": Metric("classification", True, needs_probabilities=True),
+    "log_loss": Metric("classification", False, needs_probabilities=True),
     "r2": Metric("regression", True),
     "rmse": Metric("regression", False),
     "mae": Metric("regression", False),

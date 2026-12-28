@@ -31,6 +31,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     run.add_argument("--runs-dir", type=Path, default=Path("runs"))
     resume = commands.add_parser("resume", help="continue an interrupted run")
     resume.add_argument("directory", type=Path)
+    finalize = commands.add_parser("finalize", help="refit and test the winner of a search")
+    finalize.add_argument("directory", type=Path)
+    for command in (run, resume):
+        command.add_argument(
+            "--search-only", action="store_true", help="leave the test partition untouched"
+        )
     arguments = parser.parse_args(argv)
     if arguments.command is None:
         parser.print_help()
@@ -42,10 +48,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(json.dumps(Specification.model_json_schema(), indent=2))
         return 0
     try:
-        if arguments.command == "resume":
+        if arguments.command in ("resume", "finalize"):
             from ageml import api
 
-            return _summarize(api.resume(arguments.directory))
+            if arguments.command == "finalize":
+                return _summarize(api.finalize(arguments.directory))
+            finalizing = not arguments.search_only
+            return _summarize(api.resume(arguments.directory, finalize=finalizing))
         specification = load_specification(arguments.specification)
         if arguments.command == "validate":
             print(f"{arguments.specification}: valid")
@@ -62,7 +71,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             if report.conflicting_rules:
                 print(f"conflicting rules: {', '.join(report.conflicting_rules)}")
             return 0 if report.plans else 1
-        result = api.run(data, specification, runs_dir=arguments.runs_dir)
+        result = api.run(
+            data,
+            specification,
+            runs_dir=arguments.runs_dir,
+            finalize=not arguments.search_only,
+        )
     except (OSError, ValueError) as error:
         print(error, file=sys.stderr)
         return 2
@@ -77,7 +91,17 @@ def _summarize(result: "RunReport") -> int:
         print(f"{status} configurations: {count}")
     if result.best is None:
         return 1
-    print(f"best validation {result.request.evaluation.metric}: {result.best.score:.6g}")
+    metric = result.request.evaluation.metric
+    print(f"best validation {metric}: {result.best.score:.6g}")
+    if result.final_model is not None and result.final_model.failure is not None:
+        print(f"refit failed: {result.final_model.failure.message}")
+        return 1
+    if (final := result.final_evaluation) is None:
+        return 0
+    if final.result is None:
+        print(f"test {final.status}: {final.failure.message if final.failure else ''}")
+        return 1
+    print(f"test {metric}: {final.result.score:.6g}")
     return 0
 
 

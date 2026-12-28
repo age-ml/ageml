@@ -25,7 +25,7 @@ CREATE TABLE trials (
 CREATE TABLE attempts (
     ordinal INTEGER PRIMARY KEY,
     attempt_id TEXT NOT NULL UNIQUE,
-    trial TEXT NOT NULL REFERENCES trials (fingerprint),
+    trial TEXT NOT NULL,  -- a trial, or the selection whose winner is refitted
     fold INTEGER NOT NULL,
     state TEXT NOT NULL,
     started_at REAL NOT NULL,

@@ -1,5 +1,6 @@
 """Read models derived only from committed evidence."""
 
+from collections.abc import Sequence
 from functools import cached_property
 from pathlib import Path
 from typing import Literal
@@ -11,10 +12,14 @@ from ageml.domain import (
     DatasetSnapshot,
     Environment,
     EvaluationPlan,
+    FinalEvaluation,
+    FinalModel,
     Partition,
     PipelinePlan,
     Record,
+    SelectionRecord,
     Task,
+    TestAccess,
     TrialSpec,
 )
 from ageml.evaluation import aggregate
@@ -71,12 +76,33 @@ class RunReport(Record):
     planning: PlanningReport | None
     configurations: tuple[ConfigurationReport, ...]
 
+    selection: SelectionRecord | None
+    refits: tuple[AttemptReport, ...]
+    final_model: FinalModel | None
+    test_started: bool
+    final_evaluation: FinalEvaluation | None
+
     @cached_property
     def best(self) -> ConfigurationReport | None:
-        """The complete configuration with the best validation score; ties keep the earliest."""
-        sign = 1 if METRICS[self.request.evaluation.metric].greater_is_better else -1
-        scored = [(sign * c.score, c) for c in self.configurations if c.score is not None]
-        return max(scored, key=lambda pair: pair[0])[1] if scored else None
+        """The current validation winner, frozen or not."""
+        return best_configuration(self.request.evaluation.metric, self.configurations)
+
+    @property
+    def settled(self) -> bool:
+        """Nothing is left to do: tested, failed to refit, or finished without a winner."""
+        if self.final_model is not None and self.final_model.failure is not None:
+            return True
+        searched = self.state in ("complete", "budget-exhausted")
+        return self.final_evaluation is not None or (searched and self.best is None)
+
+
+def best_configuration(
+    metric: str, configurations: Sequence[ConfigurationReport]
+) -> ConfigurationReport | None:
+    """The best complete validation aggregate; `max` keeps the earliest of equal scores."""
+    sign = 1 if METRICS[metric].greater_is_better else -1
+    scored = [(sign * c.score, c) for c in configurations if c.score is not None]
+    return max(scored, key=lambda pair: pair[0])[1] if scored else None
 
 
 def fold_status(attempts: list[AttemptReport], max_attempts: int) -> Status:
@@ -129,6 +155,7 @@ def read_run(directory: Path) -> RunReport:
         )
 
     state, reason, _ = store.state()
+    selection = store.find("selection", SelectionRecord)
     return RunReport(
         run_id=store.run_id,
         directory=store.directory,
@@ -141,4 +168,9 @@ def read_run(directory: Path) -> RunReport:
         specification=store.find("specification", Specification),
         planning=store.find("planning", PlanningReport),
         configurations=tuple(configuration_report(c) for c in store.configurations()),
+        selection=selection,
+        refits=tuple(by_trial.get(selection.fingerprint, ())) if selection else (),
+        final_model=store.find("final-model", FinalModel),
+        test_started=store.find("test-started", TestAccess) is not None,
+        final_evaluation=store.find("final-evaluation", FinalEvaluation),
     )

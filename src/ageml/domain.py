@@ -174,6 +174,7 @@ class EvaluationPlan(Record):
     metric: str
     split_seed: int = 0
     test_fraction: float = Field(default=0.2, gt=0, lt=1)
+    folds: int = Field(default=1, ge=1)  # 1 is a holdout of validation_fraction
     validation_fraction: float = Field(default=0.25, gt=0, lt=1)
 
 
@@ -183,8 +184,11 @@ class Fold(Record):
 
 
 class Partition(Record):
+    """Row positions fixed for a whole run, and the class order probabilities must use."""
+
     test: tuple[int, ...] = Field(min_length=1)
     folds: tuple[Fold, ...] = Field(min_length=1)
+    classes: tuple[Label, ...] = ()
 
     @property
     def development(self) -> tuple[int, ...]:
@@ -230,14 +234,16 @@ class Configuration(Record):
 class Prediction(Record):
     row_id: int
     label: Label
+    probabilities: tuple[float, ...] | None = None
 
 
 class FoldResult(Record):
     """Trusted scoring of one complete set of held-out predictions."""
 
-    score_role: Literal["validation"] = "validation"
+    score_role: Literal["validation", "test"] = "validation"
     metric: str
     score: float
+    classes: tuple[Label, ...] = ()
     predictions: tuple[Prediction, ...]
 
 
@@ -262,6 +268,49 @@ class Success(Record):
 
     row_ids: tuple[int, ...]
     labels: tuple[Label, ...]
+    classes: tuple[Label, ...] = ()
+    probabilities: tuple[tuple[float, ...], ...] | None = None
 
 
 type Outcome = Success | Failure
+
+
+class EligibleConfiguration(Record):
+    configuration: str
+    score: float
+
+
+class SelectionRecord(Record):
+    """The frozen winner and refit policy; eligible configurations keep admission order."""
+
+    metric: str
+    partition: str
+    eligible: tuple[EligibleConfiguration, ...]
+    tie_policy: Literal["earliest-admitted"] = "earliest-admitted"
+    winner: str
+    refit_rows: Literal["development"] = "development"
+    refit_seed: int
+    seeds: tuple[Binding, ...]
+
+
+class FinalModel(Record):
+    """The exact refitted artifact, or the reason there is none."""
+
+    selection: str
+    artifact: str | None = None
+    failure: Failure | None = None
+
+
+class TestAccess(Record):
+    """Its presence means test features may have been exposed; it is never removed."""
+
+    __test__ = False  # not a pytest class
+
+    model: str
+
+
+class FinalEvaluation(Record):
+    model: str
+    status: Literal["complete", "failed", "interrupted"]
+    result: FoldResult | None = None
+    failure: Failure | None = None
