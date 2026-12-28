@@ -1,0 +1,39 @@
+{% macro pipeline(nodes, pad) %}
+Pipeline(
+{{ pad }}    [
+{% for node in nodes %}
+{{ pad }}        ({{ repr(node.node_id) }}, {{ step(node, pad ~ "        ") }}),
+{% endfor %}
+{{ pad }}    ]
+{{ pad }})
+{%- endmacro %}
+{% macro step(node, pad) %}
+{% if node.routes %}
+ColumnTransformer(
+{{ pad }}    [
+{% for route in node.routes %}
+{{ pad }}        (
+{{ pad }}            {{ repr(route.route_id) }},
+{{ pad }}            {% if route.nodes %}{{ pipeline(route.nodes, pad ~ "            ") }}{% else %}"passthrough"{% endif %},
+{{ pad }}            context.columns({{ repr(route.columns) }}),
+{{ pad }}        ),
+{% endfor %}
+{{ pad }}    ]
+{{ pad }})
+{%- else %}
+{%- set item = component(node.candidate_id) -%}
+{{ item.name }}({% for name, value in item.fixed.items() %}{{ name }}={{ repr(value) }}, {% endfor %}**context.arguments({{ repr(node.node_id) }}))
+{%- endif %}
+{% endmacro %}
+"""Pipeline factory rendered by AGE-ML."""
+
+{% for module, name in imports %}
+from {{ module }} import {{ name }}
+{% endfor %}
+from sklearn.pipeline import Pipeline
+
+from ageml.factory import BuildContext, Estimator
+
+
+def build_pipeline(context: BuildContext) -> Estimator:
+    return {{ pipeline(nodes, "    ") }}

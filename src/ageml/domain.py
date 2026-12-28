@@ -2,15 +2,17 @@
 
 import hashlib
 import json
+from collections.abc import Iterator
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 SCHEMA_VERSION = 1
 
 type Value = bool | int | float | str | tuple[Value, ...] | None
 type Task = Literal["classification", "regression"]
 type Label = bool | int | float | str
+type ColumnKind = Literal["numeric", "categorical"]
 
 
 class Record(BaseModel):
@@ -49,27 +51,110 @@ class Binding(Record):
     value: Value
 
 
+class Choices(Record):
+    """A finite, ordered set of exact native values."""
+
+    values: tuple[Value, ...]
+
+    @model_validator(mode="after")
+    def _distinct(self) -> "Choices":
+        if not self.values:
+            raise ValueError("the domain is empty")
+        if len({repr(value) for value in self.values}) < len(self.values):
+            raise ValueError("the domain has repeated values")
+        return self
+
+
+class Range(Record):
+    """A closed numeric interval; both bounds share the parameter's numeric type."""
+
+    low: int | float
+    high: int | float
+    log: bool = False
+
+    @model_validator(mode="after")
+    def _ordered(self) -> "Range":
+        if self.low >= self.high:
+            raise ValueError("low must be below high")
+        if self.log and self.low <= 0:
+            raise ValueError("a logarithmic domain needs a positive low bound")
+        return self
+
+
+type Domain = Choices | Range
+
+
+def contains(domain: Domain, value: Value) -> bool:
+    """Membership without conflating values such as 1, 1.0 and True."""
+    if isinstance(domain, Choices):
+        return any(repr(value) == repr(choice) for choice in domain.values)
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return False
+    return type(value) is type(domain.low) and domain.low <= value <= domain.high
+
+
+class ParameterDomain(Record):
+    key: ParameterKey
+    domain: Domain
+
+
+class PlanRoute(Record):
+    route_id: str = Field(min_length=1)
+    columns: ColumnKind
+    nodes: tuple["PlanNode", ...]
+
+
 class PlanNode(Record):
+    """One occurrence of a candidate; composite nodes route column kinds to nested nodes."""
+
     node_id: str = Field(min_length=1)
     candidate_id: str = Field(min_length=1)
+    routes: tuple[PlanRoute, ...] = ()
+
+    def walk(self) -> Iterator["PlanNode"]:
+        yield self
+        for route in self.routes:
+            for node in route.nodes:
+                yield from node.walk()
 
 
 class PipelinePlan(Record):
     task: Task
     nodes: tuple[PlanNode, ...] = Field(min_length=1)
+    domains: tuple[ParameterDomain, ...] = ()
+
+    def walk(self) -> Iterator[PlanNode]:
+        """Every node, including those nested in routes, in pipeline order."""
+        for node in self.nodes:
+            yield from node.walk()
+
+
+class ColumnRoles(Record):
+    target: str
+    numeric: tuple[str, ...] = ()
+    categorical: tuple[str, ...] = ()
+    ignored: tuple[str, ...] = ()
+    group: str | None = None
+    time: str | None = None
+    sample_weight: str | None = None
+    sensitive: tuple[str, ...] = ()
+
+    @property
+    def features(self) -> tuple[str, ...]:
+        return self.numeric + self.categorical
 
 
 class DatasetSnapshot(Record):
     content_digest: str
-    target: str
-    features: tuple[str, ...]
+    columns: ColumnRoles
+    names: tuple[str, ...]
     dtypes: tuple[str, ...]
     rows: int
 
 
 class EvaluationPlan(Record):
     metric: str
-    split_seed: int
+    split_seed: int = 0
     test_fraction: float = Field(default=0.2, gt=0, lt=1)
     validation_fraction: float = Field(default=0.25, gt=0, lt=1)
 

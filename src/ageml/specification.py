@@ -1,0 +1,315 @@
+"""Strict loading and reference validation of versioned pipeline specifications."""
+
+from collections.abc import Generator, Iterator, Mapping
+from pathlib import Path
+from types import MappingProxyType
+from typing import Annotated, Any, Literal
+
+import pandas as pd
+from pydantic import (
+    AfterValidator,
+    BeforeValidator,
+    Discriminator,
+    Field,
+    PlainSerializer,
+    Tag,
+    ValidationError,
+)
+from ruamel.yaml import YAML
+from ruamel.yaml.constructor import DuplicateKeyError
+from ruamel.yaml.error import MarkedYAMLError, YAMLError
+
+from ageml.domain import (
+    Choices,
+    ColumnKind,
+    ColumnRoles,
+    EvaluationPlan,
+    Range,
+    Record,
+    Task,
+    Value,
+)
+from ageml.registry import METRICS, canonical_value, component
+
+
+class Issue(Record):
+    path: str
+    message: str
+
+
+class SpecificationError(ValueError):
+    """Every located defect found in a specification, or in data checked against it."""
+
+    def __init__(self, issues: list[Issue]) -> None:
+        self.issues = tuple(issues)
+        super().__init__("\n".join(f"{issue.path}: {issue.message}" for issue in issues))
+
+
+def _domain_kind(raw: object) -> str:
+    listed = isinstance(raw, Choices) or (isinstance(raw, dict) and "values" in raw)
+    return "choices" if listed else "range"
+
+
+def _domain_input(raw: Any) -> Any:
+    # JSON arrays reach this validator as lists, so both spellings become tuples here.
+    raw = _tuples(raw)
+    return {"values": raw} if isinstance(raw, tuple) else raw
+
+
+# A YAML list declares choices; a mapping with low/high/log declares a range.
+type DomainSpec = Annotated[
+    Annotated[Choices, Tag("choices")] | Annotated[Range, Tag("range")],
+    Discriminator(_domain_kind),
+    BeforeValidator(
+        _domain_input,
+        json_schema_input_type=tuple[Value, ...] | Range,
+    ),
+]
+
+
+class Candidate(Record):
+    use: str
+    parameters: Annotated[
+        Mapping[str, DomainSpec],
+        AfterValidator(MappingProxyType),
+        PlainSerializer(dict),
+    ] = Field(default_factory=dict, validate_default=True)
+
+
+class Step(Record):
+    """One stage: exactly one of its candidates is selected, or none if it is optional."""
+
+    id: str = Field(min_length=1)
+    optional: bool = False
+    candidates: tuple[Candidate, ...] = ()
+
+
+class Route(Record):
+    id: str = Field(min_length=1)
+    columns: ColumnKind
+    steps: tuple[Step, ...] = Field(min_length=1)
+
+
+class Stage(Step):
+    """An outer stage, which may route column kinds instead of naming candidates."""
+
+    routes: tuple[Route, ...] = ()
+
+
+class Budget(Record):
+    trials: int = Field(default=20, ge=1)
+    plans: int = Field(default=10, ge=1)
+    planning_seconds: float = Field(default=10.0, gt=0)
+
+
+class Specification(Record):
+    version: Literal[1]
+    task: Task
+    columns: ColumnRoles
+    evaluation: EvaluationPlan
+    budget: Budget = Budget()
+    pipeline: tuple[Stage, ...] = Field(min_length=1)
+
+
+def load_specification(source: str | Path) -> Specification:
+    """Load YAML text, or a file given as a Path, reporting every located defect."""
+    text = source.read_text(encoding="utf-8") if isinstance(source, Path) else source
+    try:
+        document = YAML(typ="safe", pure=True).load(text)
+    except DuplicateKeyError as error:
+        raise SpecificationError([_located(error, "duplicate key")]) from None
+    except MarkedYAMLError as error:
+        raise SpecificationError([_located(error, error.problem or "invalid YAML")]) from None
+    except YAMLError as error:
+        raise SpecificationError([Issue(path="document", message=str(error))]) from None
+    try:
+        spec = Specification.model_validate(_tuples(document))
+    except ValidationError as error:
+        issues = [
+            Issue(path=_path(detail["loc"]), message=detail["msg"]) for detail in error.errors()
+        ]
+        raise SpecificationError(issues) from None
+    if issues := list(_defects(spec)):
+        raise SpecificationError(issues)
+    return spec
+
+
+def _located(error: MarkedYAMLError, message: str) -> Issue:
+    line = error.problem_mark.line + 1 if error.problem_mark else 0
+    detail = (error.problem or "").splitlines()[:1]
+    return Issue(path=f"line {line}", message=": ".join([message, *detail]))
+
+
+def _tuples(node: Any) -> Any:
+    if isinstance(node, dict):
+        return {key: _tuples(value) for key, value in node.items()}
+    if isinstance(node, list):
+        return tuple(_tuples(value) for value in node)
+    return node
+
+
+def _path(location: tuple[int | str, ...]) -> str:
+    # The union tag that follows a parameter name is not part of the document.
+    parts = [
+        str(part)
+        for index, part in enumerate(location)
+        if index < 2 or location[index - 2] != "parameters" or part not in ("choices", "range")
+    ]
+    return ".".join(parts) or "document"
+
+
+def _defects(spec: Specification) -> Iterator[Issue]:
+    yield from _column_defects(spec.columns)
+    metric = METRICS.get(spec.evaluation.metric)
+    if metric is None:
+        yield Issue(path="evaluation.metric", message=f"unknown metric; use one of {[*METRICS]}")
+    elif metric.task != spec.task:
+        message = f"{spec.evaluation.metric} does not measure {spec.task}"
+        yield Issue(path="evaluation.metric", message=message)
+
+    kinds: set[ColumnKind] = set()
+    if spec.columns.numeric:
+        kinds.add("numeric")
+    if spec.columns.categorical:
+        kinds.add("categorical")
+    seen: set[str] = set()
+    last = len(spec.pipeline) - 1
+    for index, stage in enumerate(spec.pipeline):
+        path = f"pipeline.{index}"
+        if not stage.routes:
+            kinds = yield from _step_defects(
+                stage, path, seen, kinds, spec.task if index == last else None
+            )
+            continue
+        yield from _identity_defects(stage.id, path, seen)
+        if stage.candidates:
+            yield Issue(path=path, message="declare either candidates or routes, not both")
+        if index > 0:
+            yield Issue(path=f"{path}.routes", message="only the first stage can route columns")
+        if index == last:
+            yield Issue(path=f"{path}.routes", message="the last stage must be an estimator")
+        routed = [route.columns for route in stage.routes]
+        if len(set(routed)) < len(routed) or set(routed) != kinds:
+            message = f"routes must cover each declared column kind once: {sorted(kinds)}"
+            yield Issue(path=f"{path}.routes", message=message)
+        produced: set[ColumnKind] = set()
+        for r, route in enumerate(stage.routes):
+            yield from _identity_defects(route.id, f"{path}.routes.{r}", seen)
+            route_kinds: set[ColumnKind] = {route.columns}
+            for s, step in enumerate(route.steps):
+                where = f"{path}.routes.{r}.steps.{s}"
+                route_kinds = yield from _step_defects(step, where, seen, route_kinds, None)
+            produced |= route_kinds
+        kinds = produced | (kinds if stage.optional else set())
+
+
+def _column_defects(columns: ColumnRoles) -> Iterator[Issue]:
+    if not columns.features:
+        yield Issue(path="columns", message="declare at least one feature column")
+    owners = {columns.target: "target"}
+    for role in ("group", "time", "sample_weight"):
+        name = getattr(columns, role)
+        if name is not None and owners.setdefault(name, role) != role:
+            yield Issue(path=f"columns.{role}", message=f"{name!r} is already {owners[name]}")
+    for role in ("numeric", "categorical", "ignored"):
+        for index, name in enumerate(getattr(columns, role)):
+            if name in owners:
+                message = f"{name!r} is already declared as {owners[name]}"
+                yield Issue(path=f"columns.{role}.{index}", message=message)
+            owners.setdefault(name, role)
+
+
+def _identity_defects(identity: str, path: str, seen: set[str]) -> Iterator[Issue]:
+    if identity in seen:
+        yield Issue(path=f"{path}.id", message=f"duplicate id {identity!r}")
+    seen.add(identity)
+
+
+def _step_defects(
+    step: Step, path: str, seen: set[str], kinds: set[ColumnKind], estimates: Task | None
+) -> Generator[Issue, None, set[ColumnKind]]:
+    """Yield defects and return the column kinds that can leave the step."""
+    yield from _identity_defects(step.id, path, seen)
+    if not step.candidates:
+        yield Issue(path=f"{path}.candidates", message="declare at least one candidate")
+    if estimates is not None and step.optional:
+        yield Issue(path=f"{path}.optional", message="the final estimator cannot be optional")
+    produced: set[ColumnKind] = set(kinds) if step.optional else set()
+    uses = [candidate.use for candidate in step.candidates]
+    for index, candidate in enumerate(step.candidates):
+        where = f"{path}.candidates.{index}"
+        if candidate.use in uses[:index]:
+            yield Issue(path=f"{where}.use", message=f"duplicate candidate {candidate.use}")
+        try:
+            declared = component(candidate.use)
+        except ValueError as error:
+            yield Issue(path=f"{where}.use", message=str(error))
+            continue
+        if declared.estimates != estimates:
+            role = f"a {estimates} estimator" if estimates else "a transformer, not an estimator"
+            yield Issue(path=f"{where}.use", message=f"this stage needs {role}")
+        elif unsupported := kinds - declared.accepts:
+            message = f"{candidate.use} cannot receive {sorted(unsupported)} columns"
+            yield Issue(path=f"{where}.use", message=message)
+        produced |= {declared.produces} if declared.produces else kinds
+        for name, domain in candidate.parameters.items():
+            yield from _domain_defects(candidate.use, name, domain, f"{where}.parameters.{name}")
+    return produced
+
+
+def _domain_defects(use: str, name: str, domain: Choices | Range, path: str) -> Iterator[Issue]:
+    located: dict[str, Value] = (
+        {f"{path}.{index}": value for index, value in enumerate(domain.values)}
+        if isinstance(domain, Choices)
+        else {f"{path}.low": domain.low, f"{path}.high": domain.high}
+    )
+    declared = component(use)
+    if name not in declared.parameters:
+        located = {path: None}  # one report for the name instead of one per value
+    for where, value in located.items():
+        try:
+            canonical_value(use, name, value)
+        except ValueError as error:
+            yield Issue(path=where, message=str(error))
+
+
+def preflight(spec: Specification, data: pd.DataFrame) -> None:
+    """Reject data or policies this version cannot honor, before any work or output exists."""
+    if issues := list(data_defects(spec.task, spec.columns, data)):
+        raise SpecificationError(issues)
+
+
+def data_defects(task: Task, columns: ColumnRoles, data: pd.DataFrame) -> Iterator[Issue]:
+    for role in ("group", "time", "sample_weight", "sensitive"):
+        if getattr(columns, role):
+            yield Issue(path=f"columns.{role}", message="this role is not supported yet")
+    located = {"columns.target": columns.target}
+    for role in ("numeric", "categorical", "ignored"):
+        located |= {f"columns.{role}.{i}": n for i, n in enumerate(getattr(columns, role))}
+    for role in ("group", "time", "sample_weight"):
+        if name := getattr(columns, role):
+            located[f"columns.{role}"] = name
+    present = [str(name) for name in data.columns]
+    if len(set(present)) < len(present):
+        yield Issue(path="data", message="column names must be unique")
+        return
+    if undeclared := sorted(set(present) - set(located.values()) - set(columns.sensitive)):
+        message = f"undeclared columns: {', '.join(undeclared)}; list them as ignored or features"
+        yield Issue(path="columns", message=message)
+    for path, name in located.items():
+        if name not in present:
+            yield Issue(path=path, message=f"column {name!r} is not in the data")
+        elif path.startswith("columns.numeric") and not _is_numeric(data[name]):
+            yield Issue(path=path, message=f"column {name!r} is not numeric")
+    if columns.target in present:
+        target = data[columns.target]
+        if target.isna().any():
+            yield Issue(path="columns.target", message="the target has missing values")
+        elif task == "classification" and target.nunique() < 2:
+            yield Issue(path="columns.target", message="the target needs at least two classes")
+        elif task == "regression" and not _is_numeric(target):
+            yield Issue(path="columns.target", message="a regression target must be numeric")
+
+
+def _is_numeric(column: pd.Series) -> bool:
+    return pd.api.types.is_numeric_dtype(column) and not pd.api.types.is_bool_dtype(column)

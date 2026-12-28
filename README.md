@@ -2,32 +2,27 @@
 
 A clean reimplementation of specification-driven agentic AutoML.
 
-Implemented so far: one explicit, template-built classification pipeline, executed and
-persisted through the public Python API (roadmap stage S1).
+Implemented so far: strict YAML specifications for classification and regression, compiled
+into a reviewed template and executed with complete provenance (roadmap stages S1-S2).
+
+~~~bash
+ageml validate specification.yaml
+ageml run specification.yaml --data data.csv --runs-dir runs
+~~~
 
 ~~~python
 from pathlib import Path
 
 from ageml.api import load_run, run
-from ageml.domain import EvaluationPlan, PipelinePlan, PlanNode
+from ageml.specification import load_specification
 
-result = run(
-    frame,  # a pandas DataFrame
-    target="label",
-    plan=PipelinePlan(
-        task="classification",
-        nodes=(
-            PlanNode(node_id="imputer", candidate_id="simple_imputer@1"),
-            PlanNode(node_id="scaler", candidate_id="standard_scaler@1"),
-            PlanNode(node_id="classifier", candidate_id="logistic_regression@1"),
-        ),
-    ),
-    evaluation=EvaluationPlan(metric="accuracy", split_seed=7),
-    runs_dir=Path("runs"),
-)
+result = run(frame, load_specification(Path("specification.yaml")), runs_dir=Path("runs"))
 print(result.trial_result.score)  # validation evidence; test rows stay reserved
 assert load_run(result.directory) == result
 ~~~
+
+See the [specification reference](docs/specification.md) and the packaged
+[examples](src/ageml/resources/examples).
 
 ## Develop
 
@@ -64,7 +59,7 @@ uv run poe install-hooks
 
 - [Architecture](docs/architecture.md): ownership, boundaries and scientific contracts.
 - [Complete reimplementation plan](docs/reimplementation-plan.md): ordered TDD stages.
-- [Next slice](docs/next-step.md): strict specifications and qualified bindings.
+- [Next slice](docs/next-step.md): correct and bounded planning.
 - [Provenance](docs/provenance.md) and [reuse ledger](docs/reuse-ledger.md).
 - [Release policy](docs/releases.md).
 

@@ -15,16 +15,18 @@ def run_pipeline() -> None:
     """Execute and recover one offline pipeline in the current directory."""
     pandas = importlib.import_module("pandas")
     api = importlib.import_module("ageml.api")
-    domain = importlib.import_module("ageml.domain")
-    candidates = ("simple_imputer@1", "standard_scaler@1", "logistic_regression@1")
-    nodes = tuple(domain.PlanNode(node_id=c.split("@")[0], candidate_id=c) for c in candidates)
-    result = api.run(
-        pandas.DataFrame({"x": [float(i) for i in range(40)], "y": ["a"] * 20 + ["b"] * 20}),
-        target="y",
-        plan=domain.PipelinePlan(task="classification", nodes=nodes),
-        evaluation=domain.EvaluationPlan(metric="accuracy", split_seed=0),
-        runs_dir=Path("runs"),
+    specification = importlib.import_module("ageml.specification")
+    examples = importlib.import_module("ageml.resources").DIR_EXAMPLES
+    frame = pandas.DataFrame(
+        {
+            "x": [float(i) for i in range(40)],
+            "colour": ["red", "green"] * 20,
+            "y": ["a"] * 20 + ["b"] * 20,
+            "row": range(40),
+        }
     )
+    spec = specification.load_specification(examples / "mixed-classification.yaml")
+    result = api.run(frame, spec, runs_dir=Path("runs"))
     if api.load_run(result.directory) != result or result.trial_result.score < 0.5:
         raise RuntimeError("The installed wheel could not run and recover a pipeline")
     print(f"Pipeline ran from the installed wheel: {result.trial_result.score:.2f}")

@@ -7,10 +7,18 @@ from pathlib import Path
 
 import pandas as pd
 
-from ageml.compilation import assign_seeds, render, validate_bindings, validate_plan
+from ageml.compilation import (
+    assign_seeds,
+    build_plan,
+    render,
+    validate_bindings,
+    validate_plan,
+)
 from ageml.domain import (
     Binding,
+    Choices,
     CodeRevision,
+    ColumnRoles,
     DatasetSnapshot,
     Environment,
     EvaluationPlan,
@@ -20,8 +28,10 @@ from ageml.domain import (
     TrialResult,
     TrialSpec,
 )
-from ageml.evaluation import METRICS, fit_predict, partition, score, snapshot
+from ageml.evaluation import fit_predict, partition, score, snapshot
 from ageml.factory import BuildContext
+from ageml.registry import METRICS
+from ageml.specification import Specification, SpecificationError, data_defects, preflight
 from ageml.store import RunStore
 
 PACKAGES = ("age-ml", "numpy", "pandas", "scikit-learn", "scipy")
@@ -39,29 +49,63 @@ class RunResult:
     source: str
     trial: TrialSpec
     trial_result: TrialResult
+    specification: Specification | None = None
 
     @property
     def run_id(self) -> str:
         return self.directory.name
 
 
-def run(
+def run(data: pd.DataFrame, specification: Specification, *, runs_dir: Path) -> RunResult:
+    """Validate data against a specification, resolve its single configuration and execute it."""
+    preflight(specification, data)
+    steps = [
+        step
+        for stage in specification.pipeline
+        for step in (
+            [step for route in stage.routes for step in route.steps] if stage.routes else [stage]
+        )
+    ]
+    if any(step.optional or len(step.candidates) > 1 for step in steps):
+        raise ValueError("choosing between candidates or optional steps needs a planner (S3)")
+    plan = build_plan(specification, {step.id: step.candidates[0].use for step in steps})
+    bindings = []
+    for declared in plan.domains:
+        if not isinstance(declared.domain, Choices) or len(declared.domain.values) > 1:
+            raise ValueError(f"{declared.key} has several values; searching them comes with S4")
+        bindings.append(Binding(key=declared.key, value=declared.domain.values[0]))
+    return run_plan(
+        data,
+        columns=specification.columns,
+        plan=plan,
+        bindings=tuple(bindings),
+        evaluation=specification.evaluation,
+        runs_dir=runs_dir,
+        specification=specification,
+    )
+
+
+def run_plan(
     data: pd.DataFrame,
     *,
-    target: str,
+    columns: ColumnRoles,
     plan: PipelinePlan,
     evaluation: EvaluationPlan,
     runs_dir: Path,
     bindings: tuple[Binding, ...] = (),
     estimator_seed: int = 0,
+    specification: Specification | None = None,
 ) -> RunResult:
     """Execute one explicit plan and persist its complete provenance in a new run directory."""
     validate_plan(plan)
     validate_bindings(plan, bindings)
-    if evaluation.metric not in METRICS:
-        raise ValueError(f"unknown metric {evaluation.metric!r}")
-    dataset = snapshot(data, target)
-    split = partition(data[target], plan, evaluation)
+    metric = METRICS.get(evaluation.metric)
+    if metric is None or metric.task != plan.task:
+        raise ValueError(f"{evaluation.metric!r} is not a {plan.task} metric")
+    if issues := list(data_defects(plan.task, columns, data)):
+        raise SpecificationError(issues)
+    dataset = snapshot(data, columns)
+    split = partition(data[columns.target], plan, evaluation)
     environment = Environment(
         python=platform.python_version(),
         platform=platform.platform(),
@@ -91,14 +135,15 @@ def run(
             "revision": revision,
             "trial": trial,
         }
+        | ({"specification": specification} if specification else {})
     )
     (fold,) = split.folds
-    features = data[list(dataset.features)]
+    features = data[list(columns.features)]
     train = list(fold.train)
     labels = fit_predict(
         source,
-        BuildContext(trial.bindings + trial.seeds),
-        (features.iloc[train], data[target].iloc[train]),
+        BuildContext(trial.bindings + trial.seeds, columns),
+        (features.iloc[train], data[columns.target].iloc[train]),
         features.iloc[list(fold.validation)],
     )
     predictions = tuple(
@@ -108,7 +153,7 @@ def run(
     result = TrialResult(
         trial=trial.fingerprint,
         metric=evaluation.metric,
-        score=score(evaluation.metric, data[target], fold.validation, predictions),
+        score=score(evaluation.metric, data[columns.target], fold.validation, predictions),
         predictions=predictions,
     )
     store.commit({"result": result})
@@ -130,4 +175,10 @@ def load_run(directory: Path) -> RunResult:
         source=store.get_artifact(revision.source_digest).decode(),
         trial=store.load("trial", TrialSpec),
         trial_result=store.load("result", TrialResult),
+        specification=store.find("specification", Specification),
     )
+
+
+def read_csv(path: Path, specification: Specification) -> pd.DataFrame:
+    """Read a CSV file without letting it reinterpret declared categorical values."""
+    return pd.read_csv(path, dtype=dict.fromkeys(specification.columns.categorical, "str"))

@@ -1,0 +1,43 @@
+# Mixed numeric and categorical columns, routed to their own preprocessing.
+version: 1
+task: regression
+columns:
+  target: y
+  numeric: [x]
+  categorical: [colour]
+  ignored: [row]
+evaluation:
+  metric: rmse
+  split_seed: 0
+pipeline:
+  - id: preprocessing
+    routes:
+      - id: numeric
+        columns: numeric
+        steps:
+          - id: numeric_imputer
+            candidates:
+              - use: simple_imputer@1
+                parameters:
+                  strategy: [median]
+          - id: scaler
+            candidates:
+              - use: min_max_scaler@1
+                parameters:
+                  feature_range: [[-1, 1]]
+      - id: categorical
+        columns: categorical
+        steps:
+          - id: categorical_imputer
+            candidates:
+              - use: categorical_imputer@1
+                parameters:
+                  strategy: [most_frequent]
+          - id: encoder
+            candidates:
+              - use: one_hot_encoder@1
+  - id: estimator
+    candidates:
+      - use: ridge@1
+        parameters:
+          alpha: [1.0]

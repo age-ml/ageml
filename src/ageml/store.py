@@ -72,12 +72,18 @@ class RunStore:
             connection.executemany("INSERT INTO records VALUES (?, ?, ?)", rows)
 
     def load[R: Record](self, role: str, kind: type[R]) -> R:
+        record = self.find(role, kind)
+        if record is None:
+            raise ValueError(f"run {self.run_id} has no committed {role}")
+        return record
+
+    def find[R: Record](self, role: str, kind: type[R]) -> R | None:
         with closing(sqlite3.connect(self._database)) as connection:
             row = connection.execute(
                 "SELECT fingerprint, payload FROM records WHERE role = ?", (role,)
             ).fetchone()
         if row is None:
-            raise ValueError(f"run {self.run_id} has no committed {role}")
+            return None
         record = kind.model_validate_json(row[1])
         if record.fingerprint != row[0]:
             raise ValueError(f"record {role} of run {self.run_id} is corrupted")

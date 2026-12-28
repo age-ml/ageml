@@ -1,47 +1,120 @@
-"""Deterministic source construction, plan validation and parameter ownership."""
+"""Plan construction, parameter ownership and deterministic source templates."""
 
 import hashlib
-from collections.abc import Iterable
+from collections.abc import Mapping
 
 from jinja2 import Environment, StrictUndefined
 
-from ageml.domain import Binding, CodeRevision, ParameterKey, PipelinePlan, digest
-from ageml.registry import component
-from ageml.resources import FILE_SEQUENTIAL_TEMPLATE
+from ageml.domain import (
+    Binding,
+    Choices,
+    CodeRevision,
+    Domain,
+    ParameterDomain,
+    ParameterKey,
+    PipelinePlan,
+    PlanNode,
+    PlanRoute,
+    Range,
+    contains,
+    digest,
+)
+from ageml.registry import COLUMN_TRANSFORMER, canonical_value, component
+from ageml.resources import FILE_PIPELINE_TEMPLATE
+from ageml.specification import Specification, Step
 
-TEMPLATE_ID = "sequential@1"
+TEMPLATE_ID = "pipeline@1"
+
+
+def build_plan(spec: Specification, selection: Mapping[str, str | None]) -> PipelinePlan:
+    """Resolve one candidate (or None) per step id into a plan with owned, typed domains."""
+    domains: list[ParameterDomain] = []
+
+    def node(step: Step) -> tuple[PlanNode, ...]:
+        chosen = selection[step.id]
+        if chosen is None:
+            return ()
+        (candidate,) = (item for item in step.candidates if item.use == chosen)
+        for name, domain in candidate.parameters.items():
+            key = ParameterKey(node_id=step.id, candidate_id=chosen, name=name)
+            domains.append(ParameterDomain(key=key, domain=_native(key, domain)))
+        return (PlanNode(node_id=step.id, candidate_id=chosen),)
+
+    nodes: list[PlanNode] = []
+    for stage in spec.pipeline:
+        if not stage.routes:
+            nodes.extend(node(stage))
+        elif selection.get(stage.id, COLUMN_TRANSFORMER) is not None:
+            routes = tuple(
+                PlanRoute(
+                    route_id=route.id,
+                    columns=route.columns,
+                    nodes=tuple(n for step in route.steps for n in node(step)),
+                )
+                for route in stage.routes
+            )
+            nodes.append(PlanNode(node_id=stage.id, candidate_id=COLUMN_TRANSFORMER, routes=routes))
+    return PipelinePlan(task=spec.task, nodes=tuple(nodes), domains=tuple(domains))
+
+
+def _native(key: ParameterKey, domain: Domain) -> Domain:
+    def decode(value: object) -> object:
+        return canonical_value(key.candidate_id, key.name, value)
+
+    if isinstance(domain, Choices):
+        return Choices.model_validate({"values": tuple(decode(v) for v in domain.values)})
+    return Range.model_validate(
+        {"low": decode(domain.low), "high": decode(domain.high), "log": domain.log}
+    )
 
 
 def validate_plan(plan: PipelinePlan) -> None:
-    """Reject ambiguous node identities and anything but one compatible terminal estimator."""
-    identities = [node.node_id for node in plan.nodes]
+    """Reject ambiguous identities, misplaced estimators and domains without an owner."""
+    identities = [node.node_id for node in plan.walk()]
+    identities += [route.route_id for node in plan.walk() for route in node.routes]
     if duplicates := sorted({name for name in identities if identities.count(name) > 1}):
         raise ValueError(f"duplicate node ids: {', '.join(duplicates)}")
-    estimators = [n.node_id for n in plan.nodes if component(n.candidate_id).estimates is not None]
-    if estimators != identities[-1:]:
+    last = plan.nodes[-1]
+    estimators = [n.node_id for n in plan.walk() if component(n.candidate_id).estimates is not None]
+    if estimators != [last.node_id]:
         raise ValueError(f"a plan needs exactly one estimator, in last position; got {estimators}")
-    estimates = component(plan.nodes[-1].candidate_id).estimates
+    estimates = component(last.candidate_id).estimates
     if estimates != plan.task:
-        raise ValueError(f"{plan.nodes[-1].candidate_id} performs {estimates}, not {plan.task}")
-
-
-def validate_bindings(plan: PipelinePlan, bindings: Iterable[Binding]) -> None:
-    owners = {(node.node_id, node.candidate_id) for node in plan.nodes}
-    seen: set[ParameterKey] = set()
-    for key in (binding.key for binding in bindings):
+        raise ValueError(f"{last.candidate_id} performs {estimates}, not {plan.task}")
+    if any(node.routes and node.candidate_id != COLUMN_TRANSFORMER for node in plan.walk()):
+        raise ValueError(f"only {COLUMN_TRANSFORMER} can route columns")
+    owners = {(node.node_id, node.candidate_id) for node in plan.walk()}
+    keys = [declared.key for declared in plan.domains]
+    for index, declared in enumerate(plan.domains):
+        key = declared.key
         if (key.node_id, key.candidate_id) not in owners:
             raise ValueError(f"{key} does not belong to the plan")
-        if key.name not in component(key.candidate_id).parameters:
-            raise ValueError(f"{key} is not a parameter of {key.candidate_id}")
-        if key in seen:
-            raise ValueError(f"{key} is bound more than once")
-        seen.add(key)
+        if key in keys[:index]:
+            raise ValueError(f"{key} is declared more than once")
+        if _native(key, declared.domain) != declared.domain:
+            raise ValueError(f"{key} has a domain that is not in native form")
+
+
+def validate_bindings(plan: PipelinePlan, bindings: tuple[Binding, ...]) -> None:
+    """Require exactly one admissible value for every domain the plan declares."""
+    domains = {declared.key: declared.domain for declared in plan.domains}
+    seen: set[ParameterKey] = set()
+    for binding in bindings:
+        if binding.key not in domains:
+            raise ValueError(f"{binding.key} is not a parameter of the plan")
+        if binding.key in seen:
+            raise ValueError(f"{binding.key} is bound more than once")
+        if not contains(domains[binding.key], binding.value):
+            raise ValueError(f"{binding.key} cannot be {binding.value!r}")
+        seen.add(binding.key)
+    if missing := [str(key) for key in domains if key not in seen]:
+        raise ValueError(f"unbound parameters: {', '.join(missing)}")
 
 
 def assign_seeds(plan: PipelinePlan, estimator_seed: int) -> tuple[Binding, ...]:
     """Derive one seed per seedable node from stable coordinates, not from scheduling."""
     seeds = []
-    for node in plan.nodes:
+    for node in plan.walk():
         name = component(node.candidate_id).seed_parameter
         if name is not None:
             key = ParameterKey(node_id=node.node_id, candidate_id=node.candidate_id, name=name)
@@ -52,13 +125,17 @@ def assign_seeds(plan: PipelinePlan, estimator_seed: int) -> tuple[Binding, ...]
 
 
 def render(plan: PipelinePlan) -> tuple[str, CodeRevision]:
-    """Render a data-free factory for a sequential plan."""
-    steps = [(node.node_id, component(node.candidate_id)) for node in plan.nodes]
-    imports = sorted({(item.module, item.name) for _, item in steps})
-    template = Environment(undefined=StrictUndefined, keep_trailing_newline=True).from_string(
-        FILE_SEQUENTIAL_TEMPLATE.read_text(encoding="utf-8")
+    """Render the reviewed, data-free factory of a plan."""
+    used = [component(node.candidate_id) for node in plan.walk()]
+    template = Environment(
+        undefined=StrictUndefined, trim_blocks=True, lstrip_blocks=True, keep_trailing_newline=True
+    ).from_string(FILE_PIPELINE_TEMPLATE.read_text(encoding="utf-8"))
+    source = template.render(
+        imports=sorted({(item.module, item.name) for item in used}),
+        nodes=plan.nodes,
+        component=component,
+        repr=repr,
     )
-    source = template.render(imports=imports, steps=steps)
     revision = CodeRevision(
         source_digest=digest(source.encode()), origin="template", generator=TEMPLATE_ID
     )

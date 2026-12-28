@@ -1,14 +1,23 @@
 """Partitions, fold execution and trusted scoring."""
 
 from collections.abc import Callable, Sequence
+from functools import partial
 from typing import Any
 
 import numpy as np
 import pandas as pd
-from sklearn.metrics import accuracy_score
+from sklearn.metrics import (
+    accuracy_score,
+    balanced_accuracy_score,
+    f1_score,
+    mean_absolute_error,
+    r2_score,
+    root_mean_squared_error,
+)
 from sklearn.model_selection import train_test_split
 
 from ageml.domain import (
+    ColumnRoles,
     DatasetSnapshot,
     EvaluationPlan,
     Fold,
@@ -19,23 +28,24 @@ from ageml.domain import (
 )
 from ageml.factory import BuildContext, Estimator
 
-METRICS: dict[str, Callable[[Sequence[Any], Sequence[Any]], float]] = {"accuracy": accuracy_score}
+SCORERS: dict[str, Callable[[Sequence[Any], Sequence[Any]], float]] = {
+    "accuracy": accuracy_score,
+    "balanced_accuracy": balanced_accuracy_score,
+    "f1_macro": partial(f1_score, average="macro"),
+    "r2": r2_score,
+    "rmse": root_mean_squared_error,
+    "mae": mean_absolute_error,
+}
 
 
-def snapshot(data: pd.DataFrame, target: str) -> DatasetSnapshot:
+def snapshot(data: pd.DataFrame, columns: ColumnRoles) -> DatasetSnapshot:
     """Identify data by content; rows are identified by position, so duplicates stay distinct."""
-    if not data.columns.is_unique or not all(isinstance(name, str) for name in data.columns):
-        raise ValueError("column names must be unique strings")
-    if target not in data.columns:
-        raise ValueError(f"target column {target!r} is not in the data")
-    if data[target].isna().any():
-        raise ValueError(f"target column {target!r} has missing values")
     dtypes = tuple(str(dtype) for dtype in data.dtypes)
     content = data.to_csv(index=False, na_rep="\0missing", lineterminator="\n")
     return DatasetSnapshot(
         content_digest=digest("\n".join([*dtypes, content]).encode()),
-        target=target,
-        features=tuple(name for name in data.columns if name != target),
+        columns=columns,
+        names=tuple(data.columns),
         dtypes=dtypes,
         rows=len(data),
     )
@@ -86,4 +96,4 @@ def score(
     if tuple(prediction.row_id for prediction in predictions) != rows:
         raise ValueError("predictions do not cover the expected rows exactly once, in order")
     truth = target.iloc[list(rows)].tolist()
-    return float(METRICS[metric](truth, [prediction.label for prediction in predictions]))
+    return float(SCORERS[metric](truth, [prediction.label for prediction in predictions]))
