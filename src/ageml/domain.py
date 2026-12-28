@@ -207,6 +207,7 @@ class Environment(Record):
     platform: str
     threads: int
     packages: tuple[tuple[str, str], ...]
+    image: str | None = None
 
 
 class TrialSpec(Record):

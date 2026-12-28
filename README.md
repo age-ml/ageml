@@ -44,6 +44,8 @@ without arguments displays help.
 ~~~bash
 uv run poe test
 uv run poe static-checks
+uv run poe worker-image    # needs Podman
+uv run poe container-test  # needs the worker image
 uv run poe ci-coverage
 uv run poe coverage-report
 uv build

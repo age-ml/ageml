@@ -94,7 +94,7 @@ def run(
         execution=specification.execution,
     )
     next(grid([planned.plan for planned in planning.plans]))  # reject ranges before any output
-    store = _create(data, request, runs_dir, specification, planning)
+    store = _create(data, request, runs_dir, specification, planning, backend)
     return _execute(store, backend, observer, cancel, finalize)
 
 
@@ -126,7 +126,9 @@ def run_plan(
             "explicit": (Proposal(plan=plan, bindings=bindings),),
         }
     )
-    return _execute(_create(data, request, runs_dir, None, None), backend, None, None, False)
+    return _execute(
+        _create(data, request, runs_dir, None, None, backend), backend, None, None, False
+    )
 
 
 def resume(
@@ -144,7 +146,7 @@ def resume(
     if report.settled if finalize else report.state == "complete":
         return report
     recorded = store.load("environment", Environment)
-    current = _environment(recorded.threads)
+    current = _environment(recorded.threads, backend)
     if current != recorded:
         message = f"the environment changed since the run started: {recorded} is now {current}"
         raise ValueError(message)
@@ -171,12 +173,13 @@ def export_run(directory: Path, file: Path) -> None:
     file.write_text(read_run(Path(directory)).model_dump_json(indent=2), encoding="utf-8")
 
 
-def _environment(threads: int) -> Environment:
+def _environment(threads: int, backend: Backend | None) -> Environment:
     return Environment(
         python=platform.python_version(),
         platform=platform.platform(),
         threads=threads,
         packages=tuple((name, version(name)) for name in PACKAGES),
+        image=backend.image if backend else None,
     )
 
 
@@ -186,6 +189,7 @@ def _create(
     runs_dir: Path,
     specification: Specification | None,
     planning: PlanningReport | None,
+    backend: Backend | None,
 ) -> RunStore:
     """Commit everything a resumed coordinator needs, before any trial exists."""
     split = partition(data, request.columns, request.task, request.evaluation)
@@ -198,7 +202,7 @@ def _create(
         "request": request,
         "dataset": dataset,
         "partition": split,
-        "environment": _environment(request.execution.threads),
+        "environment": _environment(request.execution.threads, backend),
         "data": DataArtifact(digest=content),
         "specification": specification,
         "planning": planning,

@@ -55,6 +55,22 @@ constructed estimator before fitting, and a result is accepted only if they matc
 
 This is an admission check, not a sandbox: `LocalBackend` runs reviewed templates only.
 
+## Isolated execution
+
+`ContainerBackend(image)` runs each job in a fresh Podman container for source nobody has
+reviewed. The staged inputs are mounted read-only. The only writable paths are a small
+in-memory `/tmp` and existing files mounted for the outputs of that mode, so a worker cannot
+add files or plant links for the coordinator to follow. There is no network, capability, root
+user or inherited credential, and memory, CPU, processes, file size and console output are
+bounded. Podman itself ends a container whose coordinator died.
+
+Images are resolved to their identity up front and never pulled during a run. The identity
+belongs to the run's environment, so a run cannot be resumed in another image or outside one.
+Build the image with `uv run poe worker-image`, again after changing the library or its lock,
+and check the real isolation with `uv run poe container-test`. Those tests are separate from
+the offline suite. A worker can still report invented predictions; what it cannot obtain is
+the labels they are scored against.
+
 ## Finalization
 
 `selection`, `final-model`, `test-started` and `final-evaluation` are write-once records

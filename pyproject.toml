@@ -48,6 +48,8 @@ test = "pytest -n auto --maxprocesses 8"
 coverage = "coverage run -m pytest"
 coverage-report = "coverage report -m"
 coverage-html = "coverage html"
+worker-image = "python scripts/worker_image.py"
+container-test = "pytest -m container -n 4"
 wheel-smoke = "python scripts/wheel_smoke.py"
 ci-test = ["test", "wheel-smoke"]
 ci-coverage = ["coverage", "wheel-smoke"]
@@ -65,7 +67,8 @@ uninstall-hooks = "python scripts/githooks.py uninstall"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["tests/support"]
-addopts = "-ra --import-mode=importlib"
+addopts = "-ra --import-mode=importlib -m 'not container'"
+markers = ["container: needs Podman and the worker image; run with `poe container-test`"]
 
 [tool.coverage.run]
 branch = true

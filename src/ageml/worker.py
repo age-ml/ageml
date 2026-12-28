@@ -139,6 +139,5 @@ def _failure(kind: Any, error: Exception) -> Failure:
 
 if __name__ == "__main__":
     directory = Path(sys.argv[1])
-    staged = directory / f"{FILE_OUTCOME}.partial"
-    staged.write_bytes(OUTCOME.dump_json(execute(directory)))
-    staged.replace(directory / FILE_OUTCOME)
+    # Written in place: a container may only write this one file, not its directory.
+    (directory / FILE_OUTCOME).write_bytes(OUTCOME.dump_json(execute(directory)))
