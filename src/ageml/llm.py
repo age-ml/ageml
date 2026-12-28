@@ -1,0 +1,345 @@
+"""Provider settings, HTTP adapters and the broker that admits every LLM request.
+
+Only the coordinator process uses this module: workers receive neither clients nor keys.
+"""
+
+import http.client
+import json
+import os
+import threading
+import time
+import urllib.error
+import urllib.request
+from collections.abc import Callable, Iterable
+from concurrent.futures import Future
+from concurrent.futures import TimeoutError as NotReady
+from typing import Any, Literal
+from urllib.parse import urlsplit
+
+from pydantic import Field, model_validator
+
+from ageml.domain import Record
+
+MAX_RESPONSE_BYTES = 8 << 20
+POLL_SECONDS = 0.05
+GEMINI_URL = "https://generativelanguage.googleapis.com"
+
+
+class LLM(Record):
+    """Non-secret provider settings; an API key is only ever named, never stored."""
+
+    provider: Literal["ollama", "gemini"]
+    model: str = Field(pattern=r"^[A-Za-z0-9][\w.:-]*(/[A-Za-z0-9][\w.:-]*)*$")
+    base_url: str | None = None  # Ollama needs one; Gemini has a public default
+    api_key_env: str | None = None
+    temperature: float = Field(default=0.0, ge=0, le=2)
+    seed: int | None = Field(default=None, ge=0, lt=2**31)
+    max_output_tokens: int = Field(default=8192, ge=1)
+    timeout_seconds: float = Field(default=300.0, gt=0)
+    max_attempts: int = Field(default=2, ge=1)
+    retry_seconds: float = Field(default=1.0, ge=0)
+    max_inflight: int = Field(default=1, ge=1)
+
+    @model_validator(mode="after")
+    def _addressable(self) -> "LLM":
+        if self.base_url is None:
+            if self.provider == "ollama":
+                raise ValueError("ollama needs a base_url")
+            return self
+        url = urlsplit(self.base_url)
+        if url.scheme not in ("http", "https") or not url.hostname:
+            raise ValueError("base_url must be an HTTP(S) URL")
+        if url.username or url.password or url.query or url.fragment:
+            raise ValueError("base_url cannot carry credentials, a query or a fragment")
+        return self
+
+
+class LLMRequest(Record):
+    """Everything that determines one request, including the prompt template's identity."""
+
+    purpose: Literal["generation", "repair", "judgment"]
+    subject: str  # the plan or rule it is about
+    llm: LLM
+    prompt: str
+    prompt_digest: str
+    text: str
+    response_schema: str
+
+
+class Completion(Record):
+    text: str
+    model: str
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+
+
+type LLMFailureKind = Literal[
+    "unavailable",  # unreachable, overloaded or failing; retryable
+    "timeout",  # retryable
+    "invalid-response",  # malformed, truncated or not the requested object; retryable
+    "rejected",  # the provider refuses this request or setting
+    "cancelled",
+    "budget-exhausted",
+]
+RETRYABLE = ("unavailable", "timeout", "invalid-response")
+
+
+class LLMFailure(Record):
+    kind: LLMFailureKind
+    message: str
+
+
+class Exchange(Record):
+    """One attempt at one request."""
+
+    request: LLMRequest
+    started_at: float
+    seconds: float
+    completion: Completion | None = None
+    failure: LLMFailure | None = None
+
+
+class Journal:
+    """The request budget and attempt history of one run."""
+
+    def __init__(
+        self,
+        limit: int,
+        exchanges: Iterable[Exchange] = (),
+        record: Callable[[Exchange], None] = lambda _: None,
+    ) -> None:
+        self.exchanges = list(exchanges)
+        self._limit, self._record = limit, record
+        # shortcut: a request in flight when the coordinator dies is not counted on resume;
+        # record a start row if request budgets ever have to be exact across crashes.
+        self._used = len(self.exchanges)
+        self._lock = threading.Lock()
+
+    def reserve(self) -> bool:
+        with self._lock:
+            if self._used >= self._limit:
+                return False
+            self._used += 1
+            return True
+
+    def add(self, exchange: Exchange) -> None:
+        with self._lock:
+            self._record(exchange)
+            self.exchanges.append(exchange)
+
+
+class _ProviderError(Exception):
+    def __init__(self, kind: LLMFailureKind, message: str) -> None:
+        super().__init__(message)
+        self.kind: LLMFailureKind = kind
+
+
+class Broker:
+    """Admission control for one endpoint; share an instance to share its limit between runs.
+
+    The limit holds within this process only.
+    """
+
+    def __init__(self, llm: LLM, api_key: str | None = None) -> None:
+        self.llm = llm
+        self._key = api_key
+        self._slots = threading.BoundedSemaphore(llm.max_inflight)
+
+    @classmethod
+    def open(cls, llm: LLM) -> "Broker":
+        """Read the key from the environment variable that the settings name, if any."""
+        if llm.api_key_env is None:
+            return cls(llm)
+        key = os.environ.get(llm.api_key_env, "").strip()
+        if not key:
+            raise ValueError(f"the API key variable {llm.api_key_env} is missing or empty")
+        return cls(llm, key)
+
+    def ask(
+        self, request: LLMRequest, journal: Journal, stopped: Callable[[], bool] = lambda: False
+    ) -> Completion | LLMFailure:
+        """Return a JSON object as text, retrying within the attempt and request budgets."""
+        if request.llm != self.llm:
+            raise ValueError("the request was made for other LLM settings")
+        failure = LLMFailure(kind="cancelled", message="cancelled before any request")
+        for attempt in range(self.llm.max_attempts):
+            if attempt and not _pause(self.llm.retry_seconds * 2 ** (attempt - 1), stopped):
+                return LLMFailure(kind="cancelled", message="cancelled between attempts")
+            while not self._slots.acquire(timeout=POLL_SECONDS):
+                if stopped():
+                    return LLMFailure(kind="cancelled", message="cancelled while queued")
+            if stopped() or not journal.reserve():
+                self._slots.release()
+                if stopped():
+                    return LLMFailure(kind="cancelled", message="cancelled while queued")
+                return LLMFailure(kind="budget-exhausted", message="the LLM request budget ended")
+            started_at, started = time.time(), time.monotonic()
+            reply = self._exchange(request, stopped)
+            journal.add(
+                Exchange(
+                    request=request,
+                    started_at=started_at,
+                    seconds=time.monotonic() - started,
+                    completion=reply if isinstance(reply, Completion) else None,
+                    failure=reply if isinstance(reply, LLMFailure) else None,
+                )
+            )
+            if isinstance(reply, Completion):
+                return reply
+            failure = reply
+            if failure.kind not in RETRYABLE:
+                break
+        return failure
+
+    def _exchange(
+        self, request: LLMRequest, stopped: Callable[[], bool]
+    ) -> Completion | LLMFailure:
+        """Wait for a request without being bound to it.
+
+        An abandoned request keeps its slot until its connection really ends.
+        """
+        future: Future[Completion] = Future()
+
+        def send() -> None:
+            try:
+                future.set_result(_complete(request, self._key))
+            except BaseException as error:
+                future.set_exception(error)
+            finally:
+                self._slots.release()
+
+        threading.Thread(target=send, daemon=True).start()
+        deadline = time.monotonic() + self.llm.timeout_seconds
+        while True:
+            try:
+                return future.result(POLL_SECONDS)
+            except NotReady:
+                if stopped():
+                    return LLMFailure(kind="cancelled", message="cancelled while waiting")
+                if not future.done() and time.monotonic() > deadline:
+                    message = f"no response in {self.llm.timeout_seconds:g} seconds"
+                    return LLMFailure(kind="timeout", message=message)
+            except _ProviderError as error:
+                message = str(error)[:2000]
+                if self._key:
+                    message = message.replace(self._key, "[key]")
+                return LLMFailure(kind=error.kind, message=message)
+
+
+def _pause(seconds: float, stopped: Callable[[], bool]) -> bool:
+    deadline = time.monotonic() + seconds
+    while (remaining := deadline - time.monotonic()) > 0:
+        if stopped():
+            return False
+        time.sleep(min(remaining, POLL_SECONDS))
+    return True
+
+
+def _complete(request: LLMRequest, key: str | None) -> Completion:
+    adapter = _ollama if request.llm.provider == "ollama" else _gemini
+    try:
+        completion, finished = adapter(request, key)
+        parsed = json.loads(completion.text)
+    except (KeyError, IndexError, TypeError, AttributeError, ValueError) as error:
+        message = f"malformed response: {type(error).__name__}: {error}"
+        raise _ProviderError("invalid-response", message) from None
+    if not finished:
+        raise _ProviderError("invalid-response", "the model stopped before completing its answer")
+    if not isinstance(parsed, dict):
+        raise _ProviderError("invalid-response", "the answer is not a JSON object")
+    return completion
+
+
+def _ollama(request: LLMRequest, key: str | None) -> tuple[Completion, bool]:
+    llm = request.llm
+    options: dict[str, Any] = {
+        "temperature": llm.temperature,
+        "num_predict": llm.max_output_tokens,
+    }
+    if llm.seed is not None:
+        options["seed"] = llm.seed
+    reply = _post(
+        f"{str(llm.base_url).rstrip('/')}/api/chat",
+        {
+            "model": llm.model,
+            "messages": [{"role": "user", "content": request.text}],
+            "stream": False,
+            "format": json.loads(request.response_schema),
+            "options": options,
+        },
+        {"Authorization": f"Bearer {key}"} if key else {},
+        llm.timeout_seconds,
+    )
+    completion = Completion(
+        text=reply["message"]["content"],
+        model=reply["model"],
+        input_tokens=reply.get("prompt_eval_count"),
+        output_tokens=reply.get("eval_count"),
+    )
+    return completion, reply.get("done_reason") == "stop"
+
+
+def _gemini(request: LLMRequest, key: str | None) -> tuple[Completion, bool]:
+    llm = request.llm
+    schema = json.loads(request.response_schema)
+    generation: dict[str, Any] = {
+        "temperature": llm.temperature,
+        "maxOutputTokens": llm.max_output_tokens,
+        "responseFormat": {"text": {"mimeType": "APPLICATION_JSON", "schema": schema}},
+    }
+    if llm.seed is not None:
+        generation["seed"] = llm.seed
+    reply = _post(
+        f"{(llm.base_url or GEMINI_URL).rstrip('/')}/v1beta/models/{llm.model}:generateContent",
+        {
+            "contents": [{"role": "user", "parts": [{"text": request.text}]}],
+            "generationConfig": generation,
+        },
+        {"x-goog-api-key": key} if key else {},
+        llm.timeout_seconds,
+    )
+    candidate = reply["candidates"][0]
+    parts = candidate["content"]["parts"]
+    usage = reply.get("usageMetadata", {})
+    completion = Completion(
+        text="".join(part["text"] for part in parts if not part.get("thought")),
+        model=reply.get("modelVersion", llm.model),
+        input_tokens=usage.get("promptTokenCount"),
+        output_tokens=usage.get("candidatesTokenCount"),
+    )
+    return completion, candidate.get("finishReason") == "STOP"
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A redirect would forward the key to whatever host the response names."""
+
+    def redirect_request(self, *_: Any) -> None:
+        return None
+
+
+def _post(url: str, content: Any, headers: dict[str, str], seconds: float) -> Any:
+    request = urllib.request.Request(
+        url,
+        data=json.dumps(content).encode(),
+        headers={"Content-Type": "application/json", **headers},
+        method="POST",
+    )
+    try:
+        with urllib.request.build_opener(_NoRedirect).open(request, timeout=seconds) as response:
+            body = response.read(MAX_RESPONSE_BYTES + 1)
+    except urllib.error.HTTPError as error:
+        with error:
+            detail = error.read(2000).decode(errors="replace")
+        overloaded = error.code in (408, 425, 429) or error.code >= 500
+        kind: LLMFailureKind = "unavailable" if overloaded else "rejected"
+        raise _ProviderError(kind, f"HTTP {error.code}: {detail}") from None
+    except TimeoutError as error:
+        raise _ProviderError("timeout", str(error)) from None
+    except urllib.error.URLError as error:
+        late = isinstance(error.reason, TimeoutError)
+        raise _ProviderError("timeout" if late else "unavailable", str(error.reason)) from None
+    except (OSError, http.client.HTTPException) as error:
+        raise _ProviderError("unavailable", repr(error)) from None
+    if len(body) > MAX_RESPONSE_BYTES:
+        raise _ProviderError("invalid-response", "the response is too large")
+    return json.loads(body)
