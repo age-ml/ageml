@@ -12,10 +12,10 @@ from ageml.__main__ import main
 from ageml.api import run
 from ageml.compilation import render
 from ageml.domain import Binding, ParameterKey, PipelinePlan, PlanNode
-from ageml.evaluation import build
 from ageml.factory import BuildContext
 from ageml.resources import DIR_EXAMPLES
 from ageml.specification import SpecificationError, load_specification
+from ageml.worker import build
 
 
 def key(node: str, candidate: str, name: str) -> ParameterKey:
@@ -69,8 +69,9 @@ def test_mixed_examples_run(task: str, tmp_path: Path) -> None:
     spec = load_specification(DIR_EXAMPLES / f"mixed-{task}.yaml")
     result = run(mixed(task), spec, runs_dir=tmp_path)
     assert result.specification == spec
-    assert np.isfinite(result.trial_result.score)
-    node_ids = {binding.key.node_id for binding in result.trial.bindings}
+    assert result.best is not None and result.best.score is not None
+    assert np.isfinite(result.best.score)
+    node_ids = {binding.key.node_id for binding in result.best.configuration.bindings}
     assert {"numeric_imputer", "categorical_imputer"} <= node_ids
 
 

@@ -1,23 +1,26 @@
 """S1 acceptance: one explicit template pipeline through the public API."""
 
 from pathlib import Path
+from threading import Event
 
 import numpy as np
 import pandas as pd
 import pytest
-from sklearn.preprocessing import StandardScaler
 
-from ageml.api import RunResult, load_run, run_plan
+from ageml.api import RunReport, load_run, run_plan
+from ageml.backends import Backend, LocalBackend, Outcome
 from ageml.domain import (
     Binding,
     Choices,
     ColumnRoles,
     EvaluationPlan,
+    FoldResult,
     ParameterDomain,
     ParameterKey,
     PipelinePlan,
     PlanNode,
 )
+from ageml.reports import TrialReport
 
 STRATEGY = ParameterKey(node_id="imputer", candidate_id="simple_imputer@1", name="strategy")
 MAX_ITER = ParameterKey(node_id="classifier", candidate_id="logistic_regression@1", name="max_iter")
@@ -48,7 +51,9 @@ def frame() -> pd.DataFrame:
     return data
 
 
-def execute(frame: pd.DataFrame, directory: Path, seed: int = 3) -> RunResult:
+def execute(
+    frame: pd.DataFrame, directory: Path, seed: int = 3, backend: Backend | None = None
+) -> RunReport:
     return run_plan(
         frame,
         columns=COLUMNS,
@@ -56,64 +61,89 @@ def execute(frame: pd.DataFrame, directory: Path, seed: int = 3) -> RunResult:
         bindings=BINDINGS,
         evaluation=EVALUATION,
         estimator_seed=seed,
+        backend=backend,
         runs_dir=directory,
     )
 
 
+def only_trial(report: RunReport) -> TrialReport:
+    (configuration,) = report.configurations
+    (trial,) = configuration.trials
+    return trial
+
+
+def accepted(report: RunReport) -> FoldResult:
+    (attempt,) = only_trial(report).attempts
+    assert attempt.result is not None
+    return attempt.result
+
+
 def test_score_is_labelled_as_validation_evidence(frame: pd.DataFrame, tmp_path: Path) -> None:
-    result = execute(frame, tmp_path)
-    assert result.trial_result.score_role == "validation"
-    assert 0.8 <= result.trial_result.score <= 1.0
+    result = accepted(execute(frame, tmp_path))
+    assert result.score_role == "validation"
+    assert 0.8 <= result.score <= 1.0
 
 
-def test_learned_steps_fit_only_training_rows(
-    frame: pd.DataFrame, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+class SpyBackend(LocalBackend):
+    """Records exactly what a worker can see."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.files: set[str] = set()
+
+    def execute(self, workspace: Path, seconds: float, cancel: Event) -> Outcome:
+        self.files = {path.name for path in workspace.iterdir()}
+        self.train = pd.read_pickle(workspace / "train.pkl")
+        self.labels = pd.read_pickle(workspace / "labels.pkl")
+        self.features = pd.read_pickle(workspace / "features.pkl")
+        return super().execute(workspace, seconds, cancel)
+
+
+def test_workers_receive_only_training_rows_and_unlabeled_validation_rows(
+    frame: pd.DataFrame, tmp_path: Path
 ) -> None:
-    fitted: list[np.ndarray] = []
-    original = StandardScaler.fit
-
-    def spy(self: StandardScaler, X: np.ndarray, *args: object, **kwargs: object) -> object:
-        fitted.append(np.asarray(X))
-        return original(self, X, *args, **kwargs)
-
-    monkeypatch.setattr(StandardScaler, "fit", spy)
-    result = execute(frame, tmp_path)
-    (fold,) = result.partition.folds
-    assert len(fitted) == 1
-    np.testing.assert_array_equal(fitted[0][:, 0], frame["signal"].to_numpy()[list(fold.train)])
+    spy = SpyBackend()
+    report = execute(frame, tmp_path, backend=spy)
+    (fold,) = report.partition.folds
+    assert spy.files == {"job.json", "train.pkl", "labels.pkl", "features.pkl"}
+    assert tuple(spy.train.index) == tuple(spy.labels.index) == fold.train
+    assert tuple(spy.features.index) == fold.validation
+    assert list(spy.features.columns) == ["signal", "noise"]
+    pd.testing.assert_frame_equal(spy.train, frame.iloc[list(fold.train)][["signal", "noise"]])
 
 
 def test_test_rows_are_reserved_and_never_predicted(frame: pd.DataFrame, tmp_path: Path) -> None:
-    result = execute(frame, tmp_path)
-    (fold,) = result.partition.folds
-    test = set(result.partition.test)
+    report = execute(frame, tmp_path)
+    (fold,) = report.partition.folds
+    test = set(report.partition.test)
     assert test and not test & (set(fold.train) | set(fold.validation))
     assert test | set(fold.train) | set(fold.validation) == set(range(len(frame)))
-    assert tuple(p.row_id for p in result.trial_result.predictions) == fold.validation
+    assert tuple(p.row_id for p in accepted(report).predictions) == fold.validation
 
 
 def test_run_is_recoverable_from_its_directory(frame: pd.DataFrame, tmp_path: Path) -> None:
-    result = execute(frame, tmp_path)
-    assert result.directory.parent == tmp_path
-    recovered = load_run(result.directory)
-    assert recovered == result
-    assert recovered.trial.bindings == BINDINGS
-    assert recovered.plan == PLAN
-    assert "def build_pipeline(" in recovered.source
-    seeds = {seed.key.node_id: seed.value for seed in recovered.trial.seeds}
-    assert set(seeds) == {"classifier"}
+    report = execute(frame, tmp_path)
+    assert report.directory.parent == tmp_path
+    recovered = load_run(report.directory)
+    assert recovered == report
+    trial = only_trial(recovered).spec
+    assert trial.bindings == BINDINGS
+    assert recovered.configurations[0].plan == PLAN
+    assert "def build_pipeline(" in recovered.configurations[0].source
+    assert {seed.key.node_id for seed in trial.seeds} == {"classifier"}
 
 
 def test_fingerprints_repeat_while_execution_ids_do_not(
     frame: pd.DataFrame, tmp_path: Path
 ) -> None:
     first, second = execute(frame, tmp_path), execute(frame, tmp_path)
+    identity = only_trial(first).spec.fingerprint
     assert first.run_id != second.run_id
-    assert first.trial.fingerprint == second.trial.fingerprint
-    assert first.trial_result == second.trial_result
-    assert execute(frame, tmp_path, seed=4).trial.fingerprint != first.trial.fingerprint
+    assert only_trial(second).spec.fingerprint == identity
+    assert accepted(first) == accepted(second)
+    assert only_trial(execute(frame, tmp_path, seed=4)).spec.fingerprint != identity
     changed = frame.assign(noise=frame["noise"].fillna(0.0))
-    assert execute(changed, tmp_path).trial.fingerprint != first.trial.fingerprint
+    assert only_trial(execute(changed, tmp_path)).spec.fingerprint != identity
 
 
 def test_unknown_or_foreign_bindings_reject(frame: pd.DataFrame, tmp_path: Path) -> None:

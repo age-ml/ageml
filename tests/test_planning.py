@@ -319,6 +319,7 @@ def test_cli_lists_admissible_plans(tmp_path: Path, capsys: pytest.CaptureFixtur
 def test_run_executes_a_planned_pipeline(tmp_path: Path) -> None:
     rule = {"id": "logistic", "require": [{"step": "model", "use": [MODELS[0]]}]}
     result = run(frame(), specification(document([rule])), runs_dir=tmp_path / "runs")
-    assert result.planning is not None
-    assert result.plan in [planned.plan for planned in result.planning.plans]
-    assert result.plan.nodes[-1].candidate_id == MODELS[0]
+    assert result.planning is not None and result.best is not None
+    planned = [item.plan.fingerprint for item in result.planning.plans]
+    assert [c.configuration.plan for c in result.configurations] == planned
+    assert result.best.plan.nodes[-1].candidate_id == MODELS[0]
