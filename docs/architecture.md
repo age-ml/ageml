@@ -32,8 +32,9 @@ dependent work. Independent testing follows a frozen winner and exact refitted m
 | adapters | Persistence, workers, providers, tracking and schedulers |
 | api / cli | User operations through the same application services |
 
-Create these modules as their first behavior arrives. S1 introduced domain, factory
-(the data-free source contract), registry, compilation, evaluation, store and api.
+Create these modules as their first behavior arrives. Current modules:
+domain, factory (the data-free source contract), registry, specification, rules, planning,
+compilation, search, evaluation, worker, backends, store, runtime, reports and api.
 `import ageml` stays free of scientific dependencies; users import `ageml.api`.
 
 Each run owns one directory: `state.sqlite` holds the authoritative records and
@@ -42,3 +43,11 @@ Each run owns one directory: `state.sqlite` holds the authoritative records and
 The coordinator owns local SQLite state and immutable artifact references. Tracking
 is an observer. The benchmark repository consumes distributions through the public
 API and owns campaigns, datasets, baselines and paper-specific analyses.
+
+## Run lifecycle
+
+The coordinator is the only SQLite writer, and an operating-system lock admits one per run.
+An attempt is recorded before its work starts and finished in one transaction; a partial
+unique index allows one running or accepted attempt per trial fold. Statuses, scores and
+budget use are derived from those rows, never kept in separate counters. After a crash,
+running attempts become `abandoned` and only unfinished folds run again.

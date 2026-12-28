@@ -10,8 +10,9 @@ packaged examples in `src/ageml/resources/examples` are validated by the test su
 | `task` | `classification` or `regression` |
 | `columns` | Column roles; every data column must be declared |
 | `evaluation` | `metric`, `split_seed`, `test_fraction`, `validation_fraction` |
-| `budget` | `trials`, `plans`, `planning_seconds` |
-| `seeds` | `planning`: selects which plans are proposed, and in which order |
+| `budget` | `trials`, `fits`, `run_seconds`, `plans`, `planning_seconds` |
+| `execution` | `workers`, `threads`, `fit_seconds`, `max_attempts` |
+| `seeds` | `planning` selects which plans are proposed, and in which order; `estimator` lists the seeds every configuration is evaluated under |
 | `constraints` | Rules every plan must satisfy, or should if `soft` |
 | `pipeline` | Ordered stages; the last one selects the estimator |
 
@@ -75,3 +76,20 @@ At most `budget.plans` plans are proposed within `budget.planning_seconds`. The 
 whether the space is `complete`, `bounded` by the plan limit, `truncated` by the deadline or
 `unsatisfiable`, naming the conflicting rules. `seeds.planning` reproduces the proposal
 order; the sample is not claimed to be uniform.
+
+## Execution and budgets
+
+Every plan contributes configurations in turn until its finite grid is covered. Ranges need
+a search strategy, which arrives with S8; until then they are rejected before a run starts.
+
+A configuration under one estimator seed is a trial. A configuration is admitted only if
+its complete seed group fits the remaining `trials` and `fits`, and it has an aggregate
+score only when every seed succeeded. Retries consume `fits`.
+
+Each fit runs in a fresh process that receives training rows, their labels and unlabeled
+rows to predict. Failures are classified as `invalid-configuration`, `code-defect`,
+`fitting-failure`, `invalid-output`, `timeout`, `cancelled` or `infrastructure-failure`;
+only the last is retried, up to `max_attempts`.
+
+`ageml resume RUN_DIRECTORY` continues an interrupted run in the same environment without
+repeating committed work.

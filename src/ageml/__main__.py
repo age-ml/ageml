@@ -5,8 +5,12 @@ import json
 import sys
 from collections.abc import Sequence
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from ageml import __version__
+
+if TYPE_CHECKING:
+    from ageml.reports import RunReport
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -25,6 +29,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     for command in (plan, run):
         command.add_argument("--data", type=Path, required=True)
     run.add_argument("--runs-dir", type=Path, default=Path("runs"))
+    resume = commands.add_parser("resume", help="continue an interrupted run")
+    resume.add_argument("directory", type=Path)
     arguments = parser.parse_args(argv)
     if arguments.command is None:
         parser.print_help()
@@ -36,6 +42,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(json.dumps(Specification.model_json_schema(), indent=2))
         return 0
     try:
+        if arguments.command == "resume":
+            from ageml import api
+
+            return _summarize(api.resume(arguments.directory))
         specification = load_specification(arguments.specification)
         if arguments.command == "validate":
             print(f"{arguments.specification}: valid")
@@ -56,8 +66,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     except (OSError, ValueError) as error:
         print(error, file=sys.stderr)
         return 2
-    print(f"validation {result.trial_result.metric}: {result.trial_result.score:.6g}")
+    return _summarize(result)
+
+
+def _summarize(result: "RunReport") -> int:
     print(f"run: {result.directory}")
+    print(f"state: {result.state} ({result.reason})")
+    for status in ("complete", "failed", "incomplete"):
+        count = sum(c.status == status for c in result.configurations)
+        print(f"{status} configurations: {count}")
+    if result.best is None:
+        return 1
+    print(f"best validation {result.request.evaluation.metric}: {result.best.score:.6g}")
     return 0
 
 

@@ -98,13 +98,33 @@ class Stage(Step):
 
 
 class Budget(Record):
+    """Bounds on work; a trial is one configuration under one estimator seed."""
+
     trials: int = Field(default=20, ge=1)
+    fits: int | None = Field(default=None, ge=1)
+    run_seconds: float | None = Field(default=None, gt=0)
     plans: int = Field(default=10, ge=1)
     planning_seconds: float = Field(default=10.0, gt=0)
 
 
 class Seeds(Record):
     planning: int = 0
+    estimator: tuple[Annotated[int, Field(ge=0)], ...] = Field(default=(0,), min_length=1)
+
+    @model_validator(mode="after")
+    def _distinct(self) -> "Seeds":
+        if len(set(self.estimator)) < len(self.estimator):
+            raise ValueError("estimator seeds must be distinct")
+        return self
+
+
+class Execution(Record):
+    """Local resources. Only infrastructure failures are retried."""
+
+    workers: int = Field(default=1, ge=1)
+    threads: int = Field(default=1, ge=1)
+    fit_seconds: float = Field(default=300.0, gt=0)
+    max_attempts: int = Field(default=2, ge=1)
 
 
 class Atom(Record):
@@ -178,6 +198,7 @@ class Specification(Record):
     evaluation: EvaluationPlan
     budget: Budget = Budget()
     seeds: Seeds = Seeds()
+    execution: Execution = Execution()
     pipeline: tuple[Stage, ...] = Field(min_length=1)
     constraints: tuple[Rule, ...] = ()
 

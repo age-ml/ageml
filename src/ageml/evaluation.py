@@ -20,13 +20,15 @@ from ageml.domain import (
     ColumnRoles,
     DatasetSnapshot,
     EvaluationPlan,
+    Failure,
     Fold,
+    FoldResult,
     Partition,
     Prediction,
+    Success,
     Task,
     digest,
 )
-from ageml.factory import BuildContext, Estimator
 
 SCORERS: dict[str, Callable[[Sequence[Any], Sequence[Any]], float]] = {
     "accuracy": accuracy_score,
@@ -68,27 +70,6 @@ def partition(target: pd.Series, task: Task, evaluation: EvaluationPlan) -> Part
     return Partition(test=tuple(test.tolist()), folds=(fold,))
 
 
-def build(source: str, context: BuildContext) -> Estimator:
-    """Execute a reviewed factory in this process."""
-    namespace: dict[str, Any] = {"__name__": "ageml_generated_pipeline"}
-    exec(compile(source, "<ageml pipeline>", "exec"), namespace)
-    estimator: Estimator = namespace["build_pipeline"](context)
-    return estimator
-
-
-def fit_predict(
-    source: str,
-    context: BuildContext,
-    train: tuple[pd.DataFrame, pd.Series],
-    validation: pd.DataFrame,
-) -> list[Any]:
-    """Fit on training rows only and predict unlabeled validation rows."""
-    estimator = build(source, context)
-    estimator.fit(*train)
-    labels: list[Any] = np.asarray(estimator.predict(validation)).tolist()
-    return labels
-
-
 def score(
     metric: str, target: pd.Series, rows: tuple[int, ...], predictions: Sequence[Prediction]
 ) -> float:
@@ -97,3 +78,25 @@ def score(
         raise ValueError("predictions do not cover the expected rows exactly once, in order")
     truth = target.iloc[list(rows)].tolist()
     return float(SCORERS[metric](truth, [prediction.label for prediction in predictions]))
+
+
+def judge_output(
+    metric: str, target: pd.Series, rows: tuple[int, ...], output: Success
+) -> FoldResult | Failure:
+    """Turn untrusted worker output into a scored result, or into a truthful failure."""
+    try:
+        predictions = tuple(
+            Prediction(row_id=row, label=label)
+            for row, label in zip(output.row_ids, output.labels, strict=True)
+        )
+        return FoldResult(
+            metric=metric, score=score(metric, target, rows, predictions), predictions=predictions
+        )
+    except ValueError as error:
+        return Failure(kind="invalid-output", message=str(error))
+
+
+def aggregate(scores: Sequence[float | None]) -> float | None:
+    """Average a complete set; a missing member leaves no aggregate rather than a partial one."""
+    complete = [value for value in scores if value is not None]
+    return sum(complete) / len(complete) if len(complete) == len(scores) > 0 else None

@@ -1,60 +1,42 @@
-"""Stable user operations."""
+"""Stable user operations. Each can start from saved intermediate records."""
 
+import io
 import platform
-from dataclasses import dataclass
 from importlib.metadata import version
 from pathlib import Path
+from threading import Event as Flag
 
 import pandas as pd
 
-from ageml.compilation import (
-    assign_seeds,
-    render,
-    validate_bindings,
-    validate_plan,
-)
+from ageml.backends import Backend, LocalBackend
+from ageml.compilation import validate_bindings, validate_plan
 from ageml.domain import (
     Binding,
-    Choices,
-    CodeRevision,
     ColumnRoles,
+    DataArtifact,
     DatasetSnapshot,
     Environment,
     EvaluationPlan,
     Partition,
     PipelinePlan,
-    Prediction,
-    TrialResult,
-    TrialSpec,
 )
-from ageml.evaluation import fit_predict, partition, score, snapshot
-from ageml.factory import BuildContext
+from ageml.evaluation import partition, snapshot
 from ageml.planning import PlanningReport, enumerate_plans, profile
 from ageml.registry import METRICS
+from ageml.reports import Request, RunReport, read_run
+from ageml.runtime import Coordinator, Identities, Observer
+from ageml.search import Proposal, grid
 from ageml.specification import Specification, SpecificationError, data_defects, preflight
 from ageml.store import RunStore
+
+__all__ = ["RunReport", "export_run", "load_run", "plan", "read_csv", "resume", "run", "run_plan"]
 
 PACKAGES = ("age-ml", "numpy", "pandas", "scikit-learn", "scipy")
 
 
-@dataclass(frozen=True)
-class RunResult:
-    directory: Path
-    dataset: DatasetSnapshot
-    evaluation: EvaluationPlan
-    partition: Partition
-    environment: Environment
-    plan: PipelinePlan
-    revision: CodeRevision
-    source: str
-    trial: TrialSpec
-    trial_result: TrialResult
-    specification: Specification | None = None
-    planning: PlanningReport | None = None
-
-    @property
-    def run_id(self) -> str:
-        return self.directory.name
+def read_csv(path: Path, specification: Specification) -> pd.DataFrame:
+    """Read a CSV file without letting it reinterpret declared categorical values."""
+    return pd.read_csv(path, dtype=dict.fromkeys(specification.columns.categorical, "str"))
 
 
 def plan(data: pd.DataFrame, specification: Specification) -> PlanningReport:
@@ -67,28 +49,31 @@ def plan(data: pd.DataFrame, specification: Specification) -> PlanningReport:
     return enumerate_plans(specification, profile(specification, development))
 
 
-def run(data: pd.DataFrame, specification: Specification, *, runs_dir: Path) -> RunResult:
-    """Plan a specification and execute its first proposed pipeline."""
+def run(
+    data: pd.DataFrame,
+    specification: Specification,
+    *,
+    runs_dir: Path,
+    backend: Backend | None = None,
+    observer: Observer | None = None,
+    cancel: Flag | None = None,
+) -> RunReport:
+    """Plan a specification and evaluate the configurations its budget allows."""
     planning = plan(data, specification)
     if not planning.plans:
         rules = ", ".join(planning.conflicting_rules) or "none"
         raise ValueError(f"no admissible plan ({planning.status}); conflicting rules: {rules}")
-    chosen = planning.plans[0].plan
-    bindings = []
-    for declared in chosen.domains:
-        if not isinstance(declared.domain, Choices) or len(declared.domain.values) > 1:
-            raise ValueError(f"{declared.key} has several values; searching them comes with S4")
-        bindings.append(Binding(key=declared.key, value=declared.domain.values[0]))
-    return run_plan(
-        data,
+    request = Request(
+        task=specification.task,
         columns=specification.columns,
-        plan=chosen,
-        bindings=tuple(bindings),
         evaluation=specification.evaluation,
-        runs_dir=runs_dir,
-        specification=specification,
-        planning=planning,
+        budget=specification.budget,
+        seeds=specification.seeds,
+        execution=specification.execution,
     )
+    next(grid([planned.plan for planned in planning.plans]))  # reject ranges before any output
+    store = _create(data, request, runs_dir, specification, planning)
+    return _execute(store, backend, observer, cancel)
 
 
 def run_plan(
@@ -100,10 +85,9 @@ def run_plan(
     runs_dir: Path,
     bindings: tuple[Binding, ...] = (),
     estimator_seed: int = 0,
-    specification: Specification | None = None,
-    planning: PlanningReport | None = None,
-) -> RunResult:
-    """Execute one explicit plan and persist its complete provenance in a new run directory."""
+    backend: Backend | None = None,
+) -> RunReport:
+    """Evaluate one explicit configuration, without a specification or planning."""
     validate_plan(plan)
     validate_bindings(plan, bindings)
     metric = METRICS.get(evaluation.metric)
@@ -111,83 +95,110 @@ def run_plan(
         raise ValueError(f"{evaluation.metric!r} is not a {plan.task} metric")
     if issues := list(data_defects(plan.task, columns, data)):
         raise SpecificationError(issues)
-    dataset = snapshot(data, columns)
-    split = partition(data[columns.target], plan.task, evaluation)
-    environment = Environment(
+    request = Request.model_validate(
+        {
+            "task": plan.task,
+            "columns": columns,
+            "evaluation": evaluation,
+            "seeds": {"estimator": (estimator_seed,)},
+            "explicit": (Proposal(plan=plan, bindings=bindings),),
+        }
+    )
+    return _execute(_create(data, request, runs_dir, None, None), backend, None, None)
+
+
+def resume(
+    directory: Path,
+    *,
+    backend: Backend | None = None,
+    observer: Observer | None = None,
+    cancel: Flag | None = None,
+) -> RunReport:
+    """Continue a run from its directory, reusing every committed result."""
+    store = RunStore.open(Path(directory))
+    if store.state()[0] == "complete":
+        with store.exclusive():
+            return read_run(store.directory)
+    recorded = store.load("environment", Environment)
+    current = _environment(recorded.threads)
+    if current != recorded:
+        message = f"the environment changed since the run started: {recorded} is now {current}"
+        raise ValueError(message)
+    return _execute(store, backend, observer, cancel)
+
+
+def load_run(directory: Path) -> RunReport:
+    """Recover the committed evidence of a run using only its directory."""
+    return read_run(Path(directory))
+
+
+def export_run(directory: Path, file: Path) -> None:
+    """Write a JSON report; failed and incomplete work keeps its status."""
+    file.write_text(read_run(Path(directory)).model_dump_json(indent=2), encoding="utf-8")
+
+
+def _environment(threads: int) -> Environment:
+    return Environment(
         python=platform.python_version(),
         platform=platform.platform(),
+        threads=threads,
         packages=tuple((name, version(name)) for name in PACKAGES),
     )
-    source, revision = render(plan)
-    trial = TrialSpec(
-        dataset=dataset.fingerprint,
-        evaluation=evaluation.fingerprint,
-        partition=split.fingerprint,
-        plan=plan.fingerprint,
-        revision=revision.fingerprint,
-        environment=environment.fingerprint,
-        bindings=bindings,
-        estimator_seed=estimator_seed,
-        seeds=assign_seeds(plan, estimator_seed),
-    )
+
+
+def _create(
+    data: pd.DataFrame,
+    request: Request,
+    runs_dir: Path,
+    specification: Specification | None,
+    planning: PlanningReport | None,
+) -> RunStore:
+    """Commit everything a resumed coordinator needs, before any trial exists."""
+    split = partition(data[request.columns.target], request.task, request.evaluation)
+    dataset = snapshot(data, request.columns)
+    buffer = io.BytesIO()
+    data.reset_index(drop=True).to_pickle(buffer)
     store = RunStore.create(Path(runs_dir))
-    store.put_artifact(source.encode())
-    store.commit(
-        {
-            "dataset": dataset,
-            "evaluation": evaluation,
-            "partition": split,
-            "environment": environment,
-            "plan": plan,
-            "revision": revision,
-            "trial": trial,
-        }
-        | ({"specification": specification} if specification else {})
-        | ({"planning": planning} if planning else {})
-    )
-    (fold,) = split.folds
-    features = data[list(columns.features)]
-    train = list(fold.train)
-    labels = fit_predict(
-        source,
-        BuildContext(trial.bindings + trial.seeds, columns),
-        (features.iloc[train], data[columns.target].iloc[train]),
-        features.iloc[list(fold.validation)],
-    )
-    predictions = tuple(
-        Prediction(row_id=row, label=label)
-        for row, label in zip(fold.validation, labels, strict=True)
-    )
-    result = TrialResult(
-        trial=trial.fingerprint,
-        metric=evaluation.metric,
-        score=score(evaluation.metric, data[columns.target], fold.validation, predictions),
-        predictions=predictions,
-    )
-    store.commit({"result": result})
-    return load_run(store.directory)
+    content = store.put_artifact(buffer.getvalue())
+    records = {
+        "request": request,
+        "dataset": dataset,
+        "partition": split,
+        "environment": _environment(request.execution.threads),
+        "data": DataArtifact(digest=content),
+        "specification": specification,
+        "planning": planning,
+    }
+    store.commit({role: record for role, record in records.items() if record is not None})
+    return store
 
 
-def load_run(directory: Path) -> RunResult:
-    """Recover a completed run using only its directory."""
-    store = RunStore.open(Path(directory))
-    revision = store.load("revision", CodeRevision)
-    return RunResult(
-        directory=store.directory,
-        dataset=store.load("dataset", DatasetSnapshot),
-        evaluation=store.load("evaluation", EvaluationPlan),
-        partition=store.load("partition", Partition),
-        environment=store.load("environment", Environment),
-        plan=store.load("plan", PipelinePlan),
-        revision=revision,
-        source=store.get_artifact(revision.source_digest).decode(),
-        trial=store.load("trial", TrialSpec),
-        trial_result=store.load("result", TrialResult),
-        specification=store.find("specification", Specification),
-        planning=store.find("planning", PlanningReport),
+def _execute(
+    store: RunStore, backend: Backend | None, observer: Observer | None, cancel: Flag | None
+) -> RunReport:
+    request = store.load("request", Request)
+    planning = store.find("planning", PlanningReport)
+    split = store.load("partition", Partition)
+    # The digest check makes this pickle one that this run wrote.
+    content = store.get_artifact(store.load("data", DataArtifact).digest)
+    identities = Identities(
+        dataset=store.load("dataset", DatasetSnapshot).fingerprint,
+        evaluation=request.evaluation.fingerprint,
+        partition=split.fingerprint,
+        environment=store.load("environment", Environment).fingerprint,
     )
-
-
-def read_csv(path: Path, specification: Specification) -> pd.DataFrame:
-    """Read a CSV file without letting it reinterpret declared categorical values."""
-    return pd.read_csv(path, dtype=dict.fromkeys(specification.columns.categorical, "str"))
+    proposals = (
+        grid([planned.plan for planned in planning.plans]) if planning else iter(request.explicit)
+    )
+    with store.exclusive():
+        Coordinator(
+            store,
+            request,
+            pd.read_pickle(io.BytesIO(content)),
+            split,
+            identities,
+            backend or LocalBackend(request.execution.threads),
+            observer,
+            cancel or Flag(),
+        ).run(proposals)
+        return read_run(store.directory)

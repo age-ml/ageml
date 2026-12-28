@@ -36,6 +36,7 @@ dev = [
     "pandas-stubs>=3.1.2.261202",
     "poethepoet>=0.45.0",
     "pytest>=9.0.3",
+    "pytest-xdist>=3.9.0",
     "ruff>=0.15.12",
 ]
 
@@ -43,7 +44,7 @@ dev = [
 type = "simple"
 
 [tool.poe.tasks]
-test = "pytest"
+test = "pytest -n auto --maxprocesses 8"
 coverage = "coverage run -m pytest"
 coverage-report = "coverage report -m"
 coverage-html = "coverage html"
@@ -63,6 +64,7 @@ uninstall-hooks = "python scripts/githooks.py uninstall"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["tests/support"]
 addopts = "-ra --import-mode=importlib"
 
 [tool.coverage.run]
@@ -76,6 +78,7 @@ show_missing = true
 [tool.mypy]
 python_version = "3.12"
 strict = true
+mypy_path = "tests/support"
 plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]

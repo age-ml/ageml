@@ -68,10 +68,12 @@ class _Solver:
     def __init__(self, spec: Specification, facts: DataProfile, remaining: Callable[[], float]):
         self.slots = list(slots(spec))
         self.remaining = remaining
-        self.solver: Any = z3.Solver()
+        # Z3's default context is not thread-safe, and runs may plan concurrently.
+        self.context = z3.Context()
+        self.solver: Any = z3.Solver(ctx=self.context)
         self.phase: tuple[Any, ...] = ()
         self.options: dict[tuple[str, str | None], Any] = {
-            (slot.step_id, option): z3.Bool(f"{index}/{position}")
+            (slot.step_id, option): z3.Bool(f"{index}/{position}", self.context)
             for index, slot in enumerate(self.slots)
             for position, option in enumerate(slot.options)
         }
@@ -81,34 +83,37 @@ class _Solver:
         self.soft = [self._translate(rule) for rule in rules if rule.soft]
         for rule in rules:
             if not rule.soft:
-                self.solver.assert_and_track(self._translate(rule), f"rule/{rule.id}")
+                tracker = z3.Bool(f"rule/{rule.id}", self.context)
+                self.solver.assert_and_track(self._translate(rule), tracker)
 
     def _structure(self, slot: Slot) -> None:
         self.solver.add(z3.PbEq([(self.options[slot.step_id, o], 1) for o in slot.options], 1))
         if slot.parent is None or None not in slot.options:
             return
         omitted = self.options[slot.step_id, None]
-        parent_omitted = self.options.get((slot.parent, None), z3.BoolVal(False))
+        parent_omitted = self.options.get((slot.parent, None), z3.BoolVal(False, self.context))
         self.solver.add(z3.Implies(parent_omitted, omitted))
         if not slot.optional:
             self.solver.add(z3.Implies(omitted, parent_omitted))
 
     def _atom(self, atom: Atom) -> Any:
         return z3.Or(
-            [
+            *(
                 variable
                 for (step, option), variable in self.options.items()
                 if step == atom.step and option is not None and (not atom.use or option in atom.use)
-            ]
+            ),
+            self.context,
         )
 
     def _translate(self, rule: Rule) -> Any:
         # An unresolved semantic condition is assumed to apply, so it can never relax a rule.
         return z3.Implies(
-            z3.And([self._atom(atom) for atom in rule.when.steps]),
+            z3.And(*(self._atom(atom) for atom in rule.when.steps), self.context),
             z3.And(
-                [self._atom(atom) for atom in rule.require]
-                + [z3.Not(self._atom(atom)) for atom in rule.forbid]
+                *(self._atom(atom) for atom in rule.require),
+                *(z3.Not(self._atom(atom)) for atom in rule.forbid),
+                self.context,
             ),
         )
 
@@ -135,13 +140,13 @@ class _Solver:
                     fixed.append(variable)
                     chosen[slot.step_id] = option
                     break
-        self.solver.add(z3.Not(z3.And(fixed)))
+        self.solver.add(z3.Not(z3.And(*fixed, self.context)))
         return {slot.step_id: chosen[slot.step_id] for slot in self.slots}
 
     def prefer(self, active: bool) -> None:
         """Restrict the following samples to those meeting every soft rule, or lift that."""
-        preferred = z3.Bool("preferred")
-        self.solver.add(z3.Implies(preferred, z3.And(self.soft)))
+        preferred = z3.Bool("preferred", self.context)
+        self.solver.add(z3.Implies(preferred, z3.And(*self.soft, self.context)))
         self.phase = (preferred,) if active else ()
 
     def conflicting_rules(self) -> tuple[str, ...]:

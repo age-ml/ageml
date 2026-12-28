@@ -152,6 +152,12 @@ class DatasetSnapshot(Record):
     rows: int
 
 
+class DataArtifact(Record):
+    """The retained copy of the dataset that lets a run resume on its own."""
+
+    digest: str
+
+
 class DataProfile(Record):
     """Aggregate facts about development rows, usable by declarative rules."""
 
@@ -195,6 +201,7 @@ class CodeRevision(Record):
 class Environment(Record):
     python: str
     platform: str
+    threads: int
     packages: tuple[tuple[str, str], ...]
 
 
@@ -212,14 +219,49 @@ class TrialSpec(Record):
     seeds: tuple[Binding, ...]
 
 
+class Configuration(Record):
+    """One concrete parameter assignment of a plan, evaluated across every estimator seed."""
+
+    plan: str
+    revision: str
+    bindings: tuple[Binding, ...]
+
+
 class Prediction(Record):
     row_id: int
     label: Label
 
 
-class TrialResult(Record):
-    trial: str
+class FoldResult(Record):
+    """Trusted scoring of one complete set of held-out predictions."""
+
     score_role: Literal["validation"] = "validation"
     metric: str
     score: float
     predictions: tuple[Prediction, ...]
+
+
+type FailureKind = Literal[
+    "invalid-configuration",  # a library rejected the parameter values
+    "code-defect",  # the factory source is unusable
+    "fitting-failure",  # the pipeline raised while learning or predicting
+    "invalid-output",  # predictions violate the output contract
+    "timeout",
+    "cancelled",
+    "infrastructure-failure",  # the worker disappeared without reporting; retryable
+]
+
+
+class Failure(Record):
+    kind: FailureKind
+    message: str
+
+
+class Success(Record):
+    """Unscored worker output."""
+
+    row_ids: tuple[int, ...]
+    labels: tuple[Label, ...]
+
+
+type Outcome = Success | Failure
