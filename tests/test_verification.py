@@ -5,27 +5,14 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
-from builders import make_specification
+from builders import example_plan, make_specification
 
 from ageml import api
 from ageml.backends import Failure, LocalBackend, Outcome
-from ageml.compilation import build_plan, render
+from ageml.compilation import render
 from ageml.domain import PipelinePlan
-from ageml.resources import DIR_EXAMPLES
-from ageml.specification import load_specification
 from ageml.verification import verify
 from ageml.worker import Job
-
-
-def example_plan() -> PipelinePlan:
-    spec = load_specification(DIR_EXAMPLES / "mixed-classification.yaml")
-    steps = [
-        step
-        for stage in spec.pipeline
-        for step in ([s for r in stage.routes for s in r.steps] or [stage])
-    ]
-    return build_plan(spec, {step.id: step.candidates[0].use for step in steps})
-
 
 PLAN = example_plan()
 SOURCE = render(PLAN)[0]

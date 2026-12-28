@@ -15,6 +15,7 @@ import pytest
 from builders import make_specification
 
 from ageml import api
+from ageml.__main__ import main
 from ageml.backends import ContainerBackend, Failure, LocalBackend, Success
 from ageml.domain import ColumnRoles, Environment
 from ageml.store import RunStore
@@ -222,3 +223,26 @@ def test_a_missing_container_runtime_is_explained(
 
 def test_local_runs_record_no_image() -> None:
     assert LocalBackend().image is None
+
+
+@pytest.mark.container
+def test_the_command_line_runs_and_finalizes_in_containers(
+    numeric_frame: pd.DataFrame, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    data, spec, runs = tmp_path / "data.csv", tmp_path / "spec.yaml", tmp_path / "runs"
+    numeric_frame.to_csv(data, index=False)
+    spec.write_text(
+        "version: 1\ntask: classification\n"
+        "columns: {target: target, numeric: [signal, noise]}\n"
+        "evaluation: {metric: accuracy}\n"
+        "pipeline:\n"
+        "  - {id: imputer, candidates: [{use: simple_imputer@1}]}\n"
+        "  - {id: model, candidates: [{use: logistic_regression@1}]}\n",
+        encoding="utf-8",
+    )
+    command = ["run", str(spec), "--data", str(data), "--runs-dir", str(runs), "--search-only"]
+    assert main([*command, "--image", IMAGE]) == 0
+    (directory,) = runs.iterdir()
+    assert main(["finalize", str(directory)]) == 2  # it cannot leave its image
+    assert main(["finalize", str(directory), "--image", IMAGE]) == 0
+    assert "test accuracy" in capsys.readouterr().out

@@ -7,6 +7,9 @@ import numpy as np
 import pandas as pd
 from ruamel.yaml import YAML
 
+from ageml.compilation import build_plan
+from ageml.domain import PipelinePlan
+from ageml.resources import DIR_EXAMPLES
 from ageml.specification import Specification, load_specification
 
 
@@ -41,3 +44,13 @@ def make_frame() -> pd.DataFrame:
     data = pd.DataFrame({"signal": signal, "target": target, "noise": rng.normal(size=80)})
     data.loc[::9, "noise"] = np.nan
     return data
+
+
+def example_plan() -> PipelinePlan:
+    spec = load_specification(DIR_EXAMPLES / "mixed-classification.yaml")
+    steps = [
+        step
+        for stage in spec.pipeline
+        for step in ([s for r in stage.routes for s in r.steps] or [stage])
+    ]
+    return build_plan(spec, {step.id: step.candidates[0].use for step in steps})
