@@ -46,7 +46,8 @@ class FakeBackend:
             if (outcome := self.script(number)) is not None:
                 return outcome
             rows = tuple(pd.read_pickle(workspace / "features.pkl").index.tolist())
-            return Success(row_ids=rows, labels=("yes",) * len(rows))
+            job = Job.model_validate_json((workspace / "job.json").read_text(encoding="utf-8"))
+            return Success(row_ids=rows, labels=("yes",) * len(rows), observed=job.bindings)
         finally:
             with self.lock:
                 self.active -= 1
