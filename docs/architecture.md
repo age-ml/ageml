@@ -34,7 +34,7 @@ dependent work. Independent testing follows a frozen winner and exact refitted m
 
 Create these modules as their first behavior arrives. Current modules:
 domain, factory (the data-free source contract), registry, specification, rules, planning,
-compilation, search, evaluation, worker, backends, store, runtime, finalization, reports and api.
+compilation, verification, search, evaluation, worker, backends, store, runtime, finalization, reports and api.
 `import ageml` stays free of scientific dependencies; users import `ageml.api`.
 
 Each run owns one directory: `state.sqlite` holds the authoritative records and
@@ -43,6 +43,17 @@ Each run owns one directory: `state.sqlite` holds the authoritative records and
 The coordinator owns local SQLite state and immutable artifact references. Tracking
 is an observer. The benchmark repository consumes distributions through the public
 API and owns campaigns, datasets, baselines and paper-specific analyses.
+
+## Source verification
+
+`verification` reads factory source without executing it, walking the returned expression
+beside its plan. It reports syntax, signature, imports, structure and bindings as pass, fail
+or unknown, and all five must pass before a configuration is admitted. Only literal
+compositions of registry components are readable; anything else is unknown. The source is
+verified once per plan. Each trial then has its values and seeds read back from the
+constructed estimator before fitting, and a result is accepted only if they match.
+
+This is an admission check, not a sandbox: `LocalBackend` runs reviewed templates only.
 
 ## Finalization
 

@@ -6,6 +6,7 @@ to predict, and a fitted model for the final test. Models are only ever loaded h
 
 import pickle
 import sys
+from importlib import import_module
 from pathlib import Path
 from typing import Any, Literal
 
@@ -15,6 +16,7 @@ from pydantic import TypeAdapter
 
 from ageml.domain import Binding, ColumnRoles, Failure, Outcome, Record, Success
 from ageml.factory import BuildContext, Estimator
+from ageml.registry import component
 
 type Mode = Literal["evaluate", "refit", "predict"]
 
@@ -58,13 +60,40 @@ def build(source: str, context: BuildContext) -> Estimator:
     return estimator
 
 
+def observe(estimator: Any, bindings: tuple[Binding, ...]) -> tuple[Binding, ...]:
+    """Read bound values back from the unfitted estimator, rejecting any that differ."""
+    if not bindings:
+        return ()
+    nodes: dict[str, Any] = {}
+
+    def visit(composite: Any) -> None:
+        for name, part, *_ in getattr(composite, "steps", None) or composite.transformers:
+            nodes[name] = part
+            if hasattr(part, "steps") or hasattr(part, "transformers"):
+                visit(part)
+
+    visit(estimator)
+    for binding in bindings:
+        key = binding.key
+        declared = component(key.candidate_id)
+        node: Any = nodes.get(key.node_id)
+        if type(node) is not getattr(import_module(declared.module), declared.name):
+            raise ValueError(f"{key.node_id} is {type(node).__name__}, not {declared.name}")
+        value = node.get_params(deep=False)[key.name]
+        if repr(value) != repr(binding.value):
+            raise ValueError(f"{key} is {value!r}, not {binding.value!r}")
+    return bindings
+
+
 def execute(workspace: Path) -> Outcome:
     from sklearn.utils._param_validation import InvalidParameterError
 
     job = Job.model_validate_json((workspace / "job.json").read_text(encoding="utf-8"))
+    observed: tuple[Binding, ...] = ()
     if job.mode != "predict":
         try:
             estimator = build(job.source, BuildContext(job.bindings, job.columns))
+            observed = observe(estimator, job.bindings)
         except Exception as error:
             return _failure("code-defect", error)
     try:
@@ -76,17 +105,24 @@ def execute(workspace: Path) -> Outcome:
             )
         if job.mode == "refit":
             (workspace / FILE_MODEL).write_bytes(pickle.dumps(estimator))
-            return Success(row_ids=(), labels=())
-        return _predict(estimator, pd.read_pickle(workspace / "features.pkl"), job.probabilities)
+            return Success(row_ids=(), labels=(), observed=observed)
+        features = pd.read_pickle(workspace / "features.pkl")
+        return _predict(estimator, features, job.probabilities, observed)
     except InvalidParameterError as error:
         return _failure("invalid-configuration", error)
     except Exception as error:
         return _failure("fitting-failure", error)
 
 
-def _predict(estimator: Any, features: pd.DataFrame, probabilities: bool) -> Outcome:
+def _predict(
+    estimator: Any, features: pd.DataFrame, probabilities: bool, observed: tuple[Binding, ...]
+) -> Outcome:
     labels = np.asarray(estimator.predict(features)).tolist()
-    content: dict[str, Any] = {"row_ids": tuple(features.index.tolist()), "labels": tuple(labels)}
+    content: dict[str, Any] = {
+        "row_ids": tuple(features.index.tolist()),
+        "labels": tuple(labels),
+        "observed": observed,
+    }
     if probabilities:
         content["classes"] = tuple(np.asarray(estimator.classes_).tolist())
         matrix = np.asarray(estimator.predict_proba(features), dtype=float)

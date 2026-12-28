@@ -228,6 +228,7 @@ class Configuration(Record):
 
     plan: str
     revision: str
+    verification: str
     bindings: tuple[Binding, ...]
 
 
@@ -244,6 +245,7 @@ class FoldResult(Record):
     metric: str
     score: float
     classes: tuple[Label, ...] = ()
+    observed: tuple[Binding, ...] = ()
     predictions: tuple[Prediction, ...]
 
 
@@ -264,12 +266,13 @@ class Failure(Record):
 
 
 class Success(Record):
-    """Unscored worker output."""
+    """Unscored worker output; `observed` is read back from the constructed estimator."""
 
     row_ids: tuple[int, ...]
     labels: tuple[Label, ...]
     classes: tuple[Label, ...] = ()
     probabilities: tuple[tuple[float, ...], ...] | None = None
+    observed: tuple[Binding, ...] = ()
 
 
 type Outcome = Success | Failure

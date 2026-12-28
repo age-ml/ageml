@@ -241,6 +241,7 @@ def _scored(
         metric=metric,
         score=float(value),
         classes=classes if probabilistic else (),
+        observed=output.observed,
         predictions=tuple(
             Prediction(row_id=row, label=label, probabilities=distribution)
             for row, label, distribution in zip(

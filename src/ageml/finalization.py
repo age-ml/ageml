@@ -120,12 +120,14 @@ class Finalizer:
         while not self.cancel.is_set():
             attempt_id = self.store.start(subject, fold=0)
             workspace = self.store.workspace(attempt_id)
-            self._job(selection, "refit").write(
-                workspace, train=self.features.iloc[rows], labels=self.target.iloc[rows]
-            )
+            job = self._job(selection, "refit")
+            job.write(workspace, train=self.features.iloc[rows], labels=self.target.iloc[rows])
             outcome = self.backend.execute(
                 workspace, self.request.execution.fit_seconds, self.cancel
             )
+            if not isinstance(outcome, Failure) and outcome.observed != job.bindings:
+                message = "the worker did not confirm the selected bindings"
+                outcome = Failure(kind="code-defect", message=message)
             if not isinstance(outcome, Failure):
                 artifact = self.store.put_artifact((workspace / FILE_MODEL).read_bytes())
                 model = FinalModel(selection=subject, artifact=artifact)

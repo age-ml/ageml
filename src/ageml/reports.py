@@ -28,6 +28,7 @@ from ageml.registry import METRICS
 from ageml.search import Proposal
 from ageml.specification import Budget, Execution, Seeds, Specification
 from ageml.store import AttemptReport, RunState, RunStore
+from ageml.verification import VerificationReport
 
 type Status = Literal["complete", "failed", "incomplete"]
 
@@ -58,6 +59,7 @@ class ConfigurationReport(Record):
     plan: PipelinePlan
     revision: CodeRevision
     source: str
+    verification: VerificationReport
     status: Status
     score: float | None
     trials: tuple[TrialReport, ...]
@@ -149,6 +151,7 @@ def read_run(directory: Path) -> RunReport:
             plan=store.get_object(configuration.plan, PipelinePlan),
             revision=revision,
             source=store.get_artifact(revision.source_digest).decode(),
+            verification=store.get_object(configuration.verification, VerificationReport),
             status=combine([trial.status for trial in trials]),
             score=aggregate([trial.score for trial in trials]),
             trials=trials,

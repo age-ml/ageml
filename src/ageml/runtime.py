@@ -14,11 +14,13 @@ import pandas as pd
 from ageml.backends import Backend
 from ageml.compilation import assign_seeds, render, validate_bindings, validate_plan
 from ageml.domain import (
+    Binding,
     CodeRevision,
     Configuration,
     Failure,
     Outcome,
     Partition,
+    Success,
     TrialSpec,
 )
 from ageml.evaluation import judge_output
@@ -26,6 +28,7 @@ from ageml.registry import METRICS
 from ageml.reports import Request, fold_status
 from ageml.search import Proposal
 from ageml.store import AttemptState, RunState, RunStore
+from ageml.verification import VerificationReport, verify
 from ageml.worker import Job
 
 REFIT_FITS = 1  # always reserved, so a search cannot consume the final refit
@@ -101,6 +104,7 @@ class Coordinator:
         self.active: dict[Future[Outcome], tuple[str, Task]] = {}
         self.dropped: set[str] = set()
         self.admitted: set[str] = set()
+        self.verified: dict[str, tuple[str, CodeRevision, VerificationReport]] = {}
         self.trials = self.fits = 0
         self.reason = "every proposal was evaluated"
         self.earlier = store.state()[2]
@@ -170,9 +174,18 @@ class Coordinator:
         plan = proposal.plan
         validate_plan(plan)
         validate_bindings(plan, proposal.bindings)
-        source, revision = render(plan)
+        if plan.fingerprint not in self.verified:
+            source, revision = render(plan)
+            report = verify(source, plan)
+            if not report.admitted:
+                raise ValueError(f"the source of plan {plan.fingerprint} failed: {report}")
+            self.verified[plan.fingerprint] = (source, revision, report)
+        source, revision, report = self.verified[plan.fingerprint]
         configuration = Configuration(
-            plan=plan.fingerprint, revision=revision.fingerprint, bindings=proposal.bindings
+            plan=plan.fingerprint,
+            revision=revision.fingerprint,
+            verification=report.fingerprint,
+            bindings=proposal.bindings,
         )
         if configuration.fingerprint in self.admitted:
             return True
@@ -191,7 +204,7 @@ class Coordinator:
             for seed in seeds
         )
         self.store.put_artifact(source.encode())
-        self.store.admit(configuration, trials, (plan, revision))
+        self.store.admit(configuration, trials, (plan, revision, report))
         self.admitted.add(configuration.fingerprint)
         self.trials += len(trials)
         self.queue.extend(
@@ -234,6 +247,8 @@ class Coordinator:
                 outcome = future.result()
             except Exception as error:
                 outcome = Failure(kind="infrastructure-failure", message=repr(error))
+            if not isinstance(outcome, Failure):
+                outcome = confirm_bindings(outcome, task.trial.bindings + task.trial.seeds)
             if not isinstance(outcome, Failure):
                 rows = self.partition.folds[task.fold].validation
                 metric = self.request.evaluation.metric
@@ -303,6 +318,13 @@ def notify(observer: Observer | None, event: Event) -> None:
         observer(event)
     except Exception:
         logger.warning("observer failed on %s", event.kind, exc_info=True)
+
+
+def confirm_bindings(outcome: Success, expected: tuple[Binding, ...]) -> Outcome:
+    """Accept output only from an estimator observed with exactly the requested values."""
+    if outcome.observed == expected:
+        return outcome
+    return Failure(kind="code-defect", message="the worker did not confirm the trial's bindings")
 
 
 def abandon_running(store: RunStore) -> None:
