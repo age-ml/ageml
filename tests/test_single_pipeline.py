@@ -7,15 +7,21 @@ import pandas as pd
 import pytest
 from sklearn.preprocessing import StandardScaler
 
-from ageml.api import RunResult, load_run, run
+from ageml.api import RunResult, load_run, run_plan
 from ageml.domain import (
     Binding,
+    Choices,
+    ColumnRoles,
     EvaluationPlan,
+    ParameterDomain,
     ParameterKey,
     PipelinePlan,
     PlanNode,
 )
 
+STRATEGY = ParameterKey(node_id="imputer", candidate_id="simple_imputer@1", name="strategy")
+MAX_ITER = ParameterKey(node_id="classifier", candidate_id="logistic_regression@1", name="max_iter")
+COLUMNS = ColumnRoles(target="target", numeric=("signal", "noise"))
 PLAN = PipelinePlan(
     task="classification",
     nodes=(
@@ -23,9 +29,11 @@ PLAN = PipelinePlan(
         PlanNode(node_id="scaler", candidate_id="standard_scaler@1"),
         PlanNode(node_id="classifier", candidate_id="logistic_regression@1"),
     ),
+    domains=(
+        ParameterDomain(key=STRATEGY, domain=Choices(values=("mean", "median"))),
+        ParameterDomain(key=MAX_ITER, domain=Choices(values=(200,))),
+    ),
 )
-STRATEGY = ParameterKey(node_id="imputer", candidate_id="simple_imputer@1", name="strategy")
-MAX_ITER = ParameterKey(node_id="classifier", candidate_id="logistic_regression@1", name="max_iter")
 BINDINGS = (Binding(key=STRATEGY, value="median"), Binding(key=MAX_ITER, value=200))
 EVALUATION = EvaluationPlan(metric="accuracy", split_seed=7)
 
@@ -41,9 +49,9 @@ def frame() -> pd.DataFrame:
 
 
 def execute(frame: pd.DataFrame, directory: Path, seed: int = 3) -> RunResult:
-    return run(
+    return run_plan(
         frame,
-        target="target",
+        columns=COLUMNS,
         plan=PLAN,
         bindings=BINDINGS,
         evaluation=EVALUATION,
@@ -111,9 +119,9 @@ def test_fingerprints_repeat_while_execution_ids_do_not(
 def test_unknown_or_foreign_bindings_reject(frame: pd.DataFrame, tmp_path: Path) -> None:
     foreign = Binding(key=MAX_ITER.model_copy(update={"node_id": "imputer"}), value=5)
     with pytest.raises(ValueError, match=r"imputer.*max_iter"):
-        run(
+        run_plan(
             frame,
-            target="target",
+            columns=COLUMNS,
             plan=PLAN,
             bindings=(foreign,),
             evaluation=EVALUATION,

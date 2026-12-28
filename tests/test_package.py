@@ -47,9 +47,9 @@ def test_cli_version(capsys: pytest.CaptureFixture[str]) -> None:
 
 def test_unsupported_command_rejects(capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit) as result:
-        main(["run"])
+        main(["nope"])
     assert result.value.code == 2
-    assert "unrecognized arguments" in capsys.readouterr().err
+    assert "invalid choice" in capsys.readouterr().err
 
 
 def test_module_entrypoint_outside_checkout(tmp_path: Path) -> None:
