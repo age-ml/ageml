@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 from ageml import __version__
 
 if TYPE_CHECKING:
+    from ageml.backends import ContainerBackend
     from ageml.reports import RunReport
 
 
@@ -37,6 +38,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         command.add_argument(
             "--search-only", action="store_true", help="leave the test partition untouched"
         )
+    for command in (run, resume, finalize):
+        command.add_argument("--image", help="execute in containers of this local Podman image")
     arguments = parser.parse_args(argv)
     if arguments.command is None:
         parser.print_help()
@@ -51,10 +54,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         if arguments.command in ("resume", "finalize"):
             from ageml import api
 
+            threads = api.load_run(arguments.directory).request.execution.threads
+            backend = _backend(arguments.image, threads)
             if arguments.command == "finalize":
-                return _summarize(api.finalize(arguments.directory))
+                return _summarize(api.finalize(arguments.directory, backend=backend))
             finalizing = not arguments.search_only
-            return _summarize(api.resume(arguments.directory, finalize=finalizing))
+            return _summarize(api.resume(arguments.directory, backend=backend, finalize=finalizing))
         specification = load_specification(arguments.specification)
         if arguments.command == "validate":
             print(f"{arguments.specification}: valid")
@@ -75,12 +80,19 @@ def main(argv: Sequence[str] | None = None) -> int:
             data,
             specification,
             runs_dir=arguments.runs_dir,
+            backend=_backend(arguments.image, specification.execution.threads),
             finalize=not arguments.search_only,
         )
     except (OSError, ValueError) as error:
         print(error, file=sys.stderr)
         return 2
     return _summarize(result)
+
+
+def _backend(image: str | None, threads: int) -> "ContainerBackend | None":
+    from ageml.backends import ContainerBackend
+
+    return ContainerBackend(image, threads) if image else None
 
 
 def _summarize(result: "RunReport") -> int:

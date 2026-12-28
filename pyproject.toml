@@ -44,7 +44,7 @@ dev = [
 type = "simple"
 
 [tool.poe.tasks]
-test = "pytest -n auto --maxprocesses 8"
+test = "pytest -n auto --maxprocesses 12"
 coverage = "coverage run -m pytest"
 coverage-report = "coverage report -m"
 coverage-html = "coverage html"

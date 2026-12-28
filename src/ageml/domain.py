@@ -198,8 +198,10 @@ class Partition(Record):
 
 class CodeRevision(Record):
     source_digest: str
-    origin: Literal["template"]
-    generator: str
+    origin: Literal["template", "llm"]
+    generator: str  # the template or prompt that produced it
+    parent: str | None = None  # the revision this one repairs
+    request: str | None = None  # the LLM request that wrote it
 
 
 class Environment(Record):

@@ -12,9 +12,10 @@ from typing import Literal
 from uuid import uuid4
 
 from ageml.domain import Configuration, Failure, FoldResult, Record, TrialSpec, digest
+from ageml.llm import Exchange
 from ageml.resources import FILE_STATE_SCHEMA
 
-DATABASE_VERSION = 1
+DATABASE_VERSION = 2
 
 type RunState = Literal["running", "complete", "interrupted", "budget-exhausted"]
 type AttemptState = Literal["running", "succeeded", "failed", "cancelled", "abandoned"]
@@ -152,6 +153,26 @@ class RunStore:
     def find[R: Record](self, role: str, kind: type[R]) -> R | None:
         rows = self._query("SELECT fingerprint, payload FROM records WHERE role = ?", role)
         return self._decode(kind, *rows[0]) if rows else None
+
+    def find_all[R: Record](self, prefix: str, kind: type[R]) -> list[R]:
+        """Records whose role is `prefix/...`, in commit order."""
+        rows = self._query(
+            "SELECT fingerprint, payload FROM records WHERE substr(role, 1, ?) = ? ORDER BY rowid",
+            len(prefix) + 1,
+            f"{prefix}/",
+        )
+        return [self._decode(kind, *row) for row in rows]
+
+    def add_exchange(self, exchange: Exchange) -> None:
+        with self._transaction() as connection:
+            connection.execute(
+                "INSERT INTO exchanges (fingerprint, payload) VALUES (?, ?)",
+                (exchange.fingerprint, exchange.canonical_payload()),
+            )
+
+    def exchanges(self) -> list[Exchange]:
+        rows = self._query("SELECT fingerprint, payload FROM exchanges ORDER BY ordinal")
+        return [self._decode(Exchange, *row) for row in rows]
 
     def get_object[R: Record](self, fingerprint: str, kind: type[R]) -> R:
         rows = self._query("SELECT payload FROM objects WHERE fingerprint = ?", fingerprint)

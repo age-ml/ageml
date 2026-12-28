@@ -30,6 +30,7 @@ from ageml.domain import (
     Task,
     Value,
 )
+from ageml.llm import LLM
 from ageml.registry import METRICS, canonical_value, component
 
 
@@ -105,6 +106,7 @@ class Budget(Record):
     run_seconds: float | None = Field(default=None, gt=0)
     plans: int = Field(default=10, ge=1)
     planning_seconds: float = Field(default=10.0, gt=0)
+    llm_requests: int = Field(default=50, ge=1)  # retries and repairs included
 
 
 class Seeds(Record):
@@ -126,6 +128,13 @@ class Execution(Record):
     threads: int = Field(default=1, ge=1)
     fit_seconds: float = Field(default=300.0, gt=0)
     max_attempts: int = Field(default=2, ge=1)
+
+
+class GenerationPolicy(Record):
+    """Who writes the factories. LLM source runs only in an isolating backend."""
+
+    source: Literal["template", "llm"] = "template"
+    repairs: int = Field(default=2, ge=0)
 
 
 class Atom(Record):
@@ -200,6 +209,8 @@ class Specification(Record):
     budget: Budget = Budget()
     seeds: Seeds = Seeds()
     execution: Execution = Execution()
+    generation: GenerationPolicy = GenerationPolicy()
+    llm: LLM | None = None
     pipeline: tuple[Stage, ...] = Field(min_length=1)
     constraints: tuple[Rule, ...] = ()
 
@@ -253,6 +264,8 @@ def _path(location: tuple[int | str, ...]) -> str:
 
 def _defects(spec: Specification) -> Iterator[Issue]:
     yield from _column_defects(spec.columns)
+    if spec.generation.source == "llm" and spec.llm is None:
+        yield Issue(path="llm", message="generation by an LLM needs provider settings")
     metric = METRICS.get(spec.evaluation.metric)
     if metric is None:
         yield Issue(path="evaluation.metric", message=f"unknown metric; use one of {[*METRICS]}")

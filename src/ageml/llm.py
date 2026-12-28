@@ -128,7 +128,7 @@ class Journal:
             self.exchanges.append(exchange)
 
 
-class _ProviderError(Exception):
+class ProviderError(Exception):
     def __init__(self, kind: LLMFailureKind, message: str) -> None:
         super().__init__(message)
         self.kind: LLMFailureKind = kind
@@ -202,7 +202,7 @@ class Broker:
 
         def send() -> None:
             try:
-                future.set_result(_complete(request, self._key))
+                future.set_result(self._send(request))
             except BaseException as error:
                 future.set_exception(error)
             finally:
@@ -219,11 +219,14 @@ class Broker:
                 if not future.done() and time.monotonic() > deadline:
                     message = f"no response in {self.llm.timeout_seconds:g} seconds"
                     return LLMFailure(kind="timeout", message=message)
-            except _ProviderError as error:
+            except ProviderError as error:
                 message = str(error)[:2000]
                 if self._key:
                     message = message.replace(self._key, "[key]")
                 return LLMFailure(kind=error.kind, message=message)
+
+    def _send(self, request: LLMRequest) -> Completion:
+        return _complete(request, self._key)
 
 
 def _pause(seconds: float, stopped: Callable[[], bool]) -> bool:
@@ -242,11 +245,11 @@ def _complete(request: LLMRequest, key: str | None) -> Completion:
         parsed = json.loads(completion.text)
     except (KeyError, IndexError, TypeError, AttributeError, ValueError) as error:
         message = f"malformed response: {type(error).__name__}: {error}"
-        raise _ProviderError("invalid-response", message) from None
+        raise ProviderError("invalid-response", message) from None
     if not finished:
-        raise _ProviderError("invalid-response", "the model stopped before completing its answer")
+        raise ProviderError("invalid-response", "the model stopped before completing its answer")
     if not isinstance(parsed, dict):
-        raise _ProviderError("invalid-response", "the answer is not a JSON object")
+        raise ProviderError("invalid-response", "the answer is not a JSON object")
     return completion
 
 
@@ -332,14 +335,14 @@ def _post(url: str, content: Any, headers: dict[str, str], seconds: float) -> An
             detail = error.read(2000).decode(errors="replace")
         overloaded = error.code in (408, 425, 429) or error.code >= 500
         kind: LLMFailureKind = "unavailable" if overloaded else "rejected"
-        raise _ProviderError(kind, f"HTTP {error.code}: {detail}") from None
+        raise ProviderError(kind, f"HTTP {error.code}: {detail}") from None
     except TimeoutError as error:
-        raise _ProviderError("timeout", str(error)) from None
+        raise ProviderError("timeout", str(error)) from None
     except urllib.error.URLError as error:
         late = isinstance(error.reason, TimeoutError)
-        raise _ProviderError("timeout" if late else "unavailable", str(error.reason)) from None
+        raise ProviderError("timeout" if late else "unavailable", str(error.reason)) from None
     except (OSError, http.client.HTTPException) as error:
-        raise _ProviderError("unavailable", repr(error)) from None
+        raise ProviderError("unavailable", repr(error)) from None
     if len(body) > MAX_RESPONSE_BYTES:
-        raise _ProviderError("invalid-response", "the response is too large")
+        raise ProviderError("invalid-response", "the response is too large")
     return json.loads(body)

@@ -24,6 +24,7 @@ from ageml.domain import (
 )
 from ageml.evaluation import partition, snapshot
 from ageml.finalization import Finalizer
+from ageml.llm import Broker
 from ageml.planning import PlanningReport, enumerate_plans, profile
 from ageml.registry import METRICS
 from ageml.reports import Request, RunReport, read_run
@@ -76,6 +77,7 @@ def run(
     *,
     runs_dir: Path,
     backend: Backend | None = None,
+    broker: Broker | None = None,
     observer: Observer | None = None,
     cancel: Flag | None = None,
     finalize: bool = True,
@@ -92,10 +94,13 @@ def run(
         budget=specification.budget,
         seeds=specification.seeds,
         execution=specification.execution,
+        generation=specification.generation,
+        llm=specification.llm,
     )
+    broker = _admitted(request, backend, broker)
     next(grid([planned.plan for planned in planning.plans]))  # reject ranges before any output
     store = _create(data, request, runs_dir, specification, planning, backend)
-    return _execute(store, backend, observer, cancel, finalize)
+    return _execute(store, backend, observer, cancel, finalize, broker)
 
 
 def run_plan(
@@ -135,6 +140,7 @@ def resume(
     directory: Path,
     *,
     backend: Backend | None = None,
+    broker: Broker | None = None,
     observer: Observer | None = None,
     cancel: Flag | None = None,
     finalize: bool = True,
@@ -150,17 +156,21 @@ def resume(
     if current != recorded:
         message = f"the environment changed since the run started: {recorded} is now {current}"
         raise ValueError(message)
-    return _execute(store, backend, observer, cancel, finalize)
+    return _execute(store, backend, observer, cancel, finalize, broker)
 
 
 def finalize(
-    directory: Path, *, backend: Backend | None = None, observer: Observer | None = None
+    directory: Path,
+    *,
+    backend: Backend | None = None,
+    broker: Broker | None = None,
+    observer: Observer | None = None,
 ) -> RunReport:
     """Freeze, refit and test the winner of a finished search. The test opens only once."""
     state = RunStore.open(Path(directory)).state()[0]
     if state not in SEARCHED:
         raise ValueError(f"the search is {state}; resume it before finalizing")
-    return resume(directory, backend=backend, observer=observer)
+    return resume(directory, backend=backend, broker=broker, observer=observer)
 
 
 def load_run(directory: Path) -> RunReport:
@@ -181,6 +191,17 @@ def _environment(threads: int, backend: Backend | None) -> Environment:
         packages=tuple((name, version(name)) for name in PACKAGES),
         image=backend.image if backend else None,
     )
+
+
+def _admitted(request: Request, backend: Backend | None, broker: Broker | None) -> Broker | None:
+    """Refuse unisolated LLM source, and pair a run only with the endpoint it declares."""
+    if request.generation.source == "llm" and (backend is None or backend.image is None):
+        raise ValueError("source written by an LLM runs only in a container; pass a backend")
+    if request.llm is None:
+        return None
+    if broker is not None and broker.llm != request.llm:
+        raise ValueError("the broker was made for other LLM settings")
+    return broker or Broker.open(request.llm)
 
 
 def _create(
@@ -217,8 +238,10 @@ def _execute(
     observer: Observer | None,
     cancel: Flag | None,
     finalize: bool,
+    broker: Broker | None = None,
 ) -> RunReport:
     request = store.load("request", Request)
+    broker = _admitted(request, backend, broker)
     planning = store.find("planning", PlanningReport)
     split = store.load("partition", Partition)
     # The digest check makes this pickle one that this run wrote.
@@ -243,9 +266,9 @@ def _execute(
         abandon_running(store)
         # A frozen winner closes the search for good.
         if store.state()[0] not in SEARCHED and store.find("selection", SelectionRecord) is None:
-            Coordinator(store, request, data, split, identities, backend, observer, cancel).run(
-                proposals
-            )
+            Coordinator(
+                store, request, data, split, identities, backend, observer, cancel, broker
+            ).run(proposals)
         report = read_run(store.directory)
         if finalize and report.state in SEARCHED:
             Finalizer(store, request, data, split, backend, cancel, emit).run(report.configurations)

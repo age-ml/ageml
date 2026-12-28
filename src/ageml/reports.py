@@ -23,10 +23,12 @@ from ageml.domain import (
     TrialSpec,
 )
 from ageml.evaluation import aggregate
+from ageml.generation import Generation
+from ageml.llm import LLM, Exchange
 from ageml.planning import PlanningReport
 from ageml.registry import METRICS
 from ageml.search import Proposal
-from ageml.specification import Budget, Execution, Seeds, Specification
+from ageml.specification import Budget, Execution, GenerationPolicy, Seeds, Specification
 from ageml.store import AttemptReport, RunState, RunStore
 from ageml.verification import VerificationReport
 
@@ -42,6 +44,8 @@ class Request(Record):
     budget: Budget = Budget()
     seeds: Seeds = Seeds()
     execution: Execution = Execution()
+    generation: GenerationPolicy = GenerationPolicy()
+    llm: LLM | None = None
     explicit: tuple[Proposal, ...] = ()
 
 
@@ -76,6 +80,8 @@ class RunReport(Record):
     environment: Environment
     specification: Specification | None
     planning: PlanningReport | None
+    generations: tuple[Generation, ...]
+    exchanges: tuple[Exchange, ...]
     configurations: tuple[ConfigurationReport, ...]
 
     selection: SelectionRecord | None
@@ -170,6 +176,8 @@ def read_run(directory: Path) -> RunReport:
         environment=store.load("environment", Environment),
         specification=store.find("specification", Specification),
         planning=store.find("planning", PlanningReport),
+        generations=tuple(store.find_all("generation", Generation)),
+        exchanges=tuple(store.exchanges()),
         configurations=tuple(configuration_report(c) for c in store.configurations()),
         selection=selection,
         refits=tuple(by_trial.get(selection.fingerprint, ())) if selection else (),
