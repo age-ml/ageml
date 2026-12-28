@@ -1,13 +1,12 @@
 """LLM-written factories: bounded generation and repair behind the static verifier."""
 
 import json
-from collections.abc import Callable
 from typing import Any
 
 from jinja2 import Environment, StrictUndefined
 
 from ageml.domain import CodeRevision, PipelinePlan, PlanNode, Record, digest
-from ageml.llm import LLM, Completion, LLMFailure, LLMRequest
+from ageml.llm import LLM, Ask, LLMFailure, LLMRequest
 from ageml.registry import component
 from ageml.resources import FILE_GENERATION_PROMPT
 from ageml.verification import PIPELINE, VerificationReport, verify
@@ -16,8 +15,6 @@ PROMPT_ID = "generate@1"
 SCHEMA = json.dumps(
     {"type": "object", "properties": {"source": {"type": "string"}}, "required": ["source"]}
 )
-
-type Ask = Callable[[LLMRequest], Completion | LLMFailure]
 
 
 class GeneratedRevision(Record):

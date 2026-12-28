@@ -50,6 +50,7 @@ coverage-report = "coverage report -m"
 coverage-html = "coverage html"
 worker-image = "python scripts/worker_image.py"
 container-test = "pytest -m container -n 4"
+provider-test = "pytest -m provider -s"
 wheel-smoke = "python scripts/wheel_smoke.py"
 ci-test = ["test", "wheel-smoke"]
 ci-coverage = ["coverage", "wheel-smoke"]
@@ -67,8 +68,11 @@ uninstall-hooks = "python scripts/githooks.py uninstall"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["tests/support"]
-addopts = "-ra --import-mode=importlib -m 'not container'"
-markers = ["container: needs Podman and the worker image; run with `poe container-test`"]
+addopts = "-ra --import-mode=importlib -m 'not container and not provider'"
+markers = [
+    "container: needs Podman and the worker image; run with `poe container-test`",
+    "provider: needs a real LLM endpoint; run with `poe provider-test`",
+]
 
 [tool.coverage.run]
 branch = true

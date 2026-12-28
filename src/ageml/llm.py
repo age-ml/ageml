@@ -89,6 +89,9 @@ class LLMFailure(Record):
     message: str
 
 
+type Ask = Callable[[LLMRequest], Completion | LLMFailure]
+
+
 class Exchange(Record):
     """One attempt at one request."""
 

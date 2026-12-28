@@ -46,6 +46,7 @@ uv run poe test
 uv run poe static-checks
 uv run poe worker-image    # needs Podman
 uv run poe container-test  # needs the worker image
+uv run poe provider-test   # needs AGEML_OLLAMA_URL and AGEML_OLLAMA_MODEL
 uv run poe ci-coverage
 uv run poe coverage-report
 uv build

@@ -66,7 +66,11 @@ bounds: `rows`, `numeric_features`, `categorical_features`, `columns_with_missin
 `max_categories`, `classes` and `minority_fraction`.
 
 `semantic` states a condition in natural language. While unresolved it is *unknown*: a plan
-is admitted only if the rule would be satisfied either way.
+is admitted only if the rule would be satisfied either way. With `llm` settings, a model
+judges the condition before planning, from the task, the target and feature column names and
+the facts listed above. A verdict counts only at a stated confidence of 0.7 or more; doubt,
+failure or an exhausted budget leaves the condition unknown. Judgments never override
+structural or data conditions, and the report keeps each with its evidence.
 
 Soft rules order plans, those meeting all of them first, and never exclude one.
 
@@ -76,6 +80,29 @@ At most `budget.plans` plans are proposed within `budget.planning_seconds`. The 
 whether the space is `complete`, `bounded` by the plan limit, `truncated` by the deadline or
 `unsatisfiable`, naming the conflicting rules. `seeds.planning` reproduces the proposal
 order; the sample is not claimed to be uniform.
+
+## Language models
+
+~~~yaml
+llm:
+  provider: ollama            # or gemini
+  model: gemma4:31b
+  base_url: http://localhost:11434   # required for ollama
+  # api_key_env: GEMINI_API_KEY      # names a variable; keys are never written here
+generation: {source: llm, repairs: 2}
+budget: {llm_requests: 50}    # judgments, generation, repairs and retries together
+~~~
+
+With `generation.source: llm` a model writes one factory per plan. It must pass the same
+verification as the reviewed template; otherwise it is returned with its diagnostics up to
+`repairs` times, and a plan without admitted source is skipped. Requests describe the plan
+only, without parameter values, column names or data. Such source runs only in a container:
+pass `--image`, or `backend=ContainerBackend(image)`.
+
+`max_inflight` (default 1) bounds simultaneous requests while fits continue. Pass one
+`Broker` to several runs to share that limit; separate processes do not share it.
+`temperature`, `seed`, `max_output_tokens`, `timeout_seconds` and `max_attempts` are optional.
+A seed is only forwarded: providers do not guarantee the same answer twice.
 
 ## Evaluation
 

@@ -24,7 +24,8 @@ from ageml.domain import (
 )
 from ageml.evaluation import partition, snapshot
 from ageml.finalization import Finalizer
-from ageml.llm import Broker
+from ageml.judgments import assess, resolve
+from ageml.llm import LLM, Broker, Journal
 from ageml.planning import PlanningReport, enumerate_plans, profile
 from ageml.registry import METRICS
 from ageml.reports import Request, RunReport, read_run
@@ -63,12 +64,38 @@ def read_csv(path: Path, specification: Specification) -> pd.DataFrame:
     return pd.read_csv(path, dtype=dict.fromkeys(specification.columns.categorical, "str"))
 
 
-def plan(data: pd.DataFrame, specification: Specification) -> PlanningReport:
-    """Enumerate admissible plans from facts about the development rows only."""
+def plan(
+    data: pd.DataFrame, specification: Specification, *, broker: Broker | None = None
+) -> PlanningReport:
+    """Enumerate admissible plans from facts about the development rows only.
+
+    With `llm` settings, natural-language conditions are judged first.
+    """
     preflight(specification, data)
+    journal = Journal(specification.budget.llm_requests)
+    return _plan(data, specification, _paired(specification.llm, broker), journal, Flag())
+
+
+def _plan(
+    data: pd.DataFrame,
+    specification: Specification,
+    broker: Broker | None,
+    journal: Journal,
+    cancel: Flag,
+) -> PlanningReport:
     split = partition(data, specification.columns, specification.task, specification.evaluation)
     development = data.iloc[list(split.development)]
-    return enumerate_plans(specification, profile(specification, development))
+    facts = profile(specification, development)
+    if broker is None:
+        return enumerate_plans(specification, facts)
+    judgments = assess(
+        specification,
+        facts,
+        broker.llm,
+        lambda request: broker.ask(request, journal, cancel.is_set),
+    )
+    report = enumerate_plans(resolve(specification, judgments), facts)
+    return report.model_copy(update={"judgments": judgments})
 
 
 def run(
@@ -83,10 +110,7 @@ def run(
     finalize: bool = True,
 ) -> RunReport:
     """Plan, search within budget and, unless told otherwise, finalize the winner."""
-    planning = plan(data, specification)
-    if not planning.plans:
-        rules = ", ".join(planning.conflicting_rules) or "none"
-        raise ValueError(f"no admissible plan ({planning.status}); conflicting rules: {rules}")
+    preflight(specification, data)
     request = Request(
         task=specification.task,
         columns=specification.columns,
@@ -98,8 +122,15 @@ def run(
         llm=specification.llm,
     )
     broker = _admitted(request, backend, broker)
+    journal = Journal(specification.budget.llm_requests)
+    planning = _plan(data, specification, broker, journal, cancel or Flag())
+    if not planning.plans:
+        rules = ", ".join(planning.conflicting_rules) or "none"
+        raise ValueError(f"no admissible plan ({planning.status}); conflicting rules: {rules}")
     next(grid([planned.plan for planned in planning.plans]))  # reject ranges before any output
     store = _create(data, request, runs_dir, specification, planning, backend)
+    for exchange in journal.exchanges:
+        store.add_exchange(exchange)
     return _execute(store, backend, observer, cancel, finalize, broker)
 
 
@@ -197,11 +228,15 @@ def _admitted(request: Request, backend: Backend | None, broker: Broker | None) 
     """Refuse unisolated LLM source, and pair a run only with the endpoint it declares."""
     if request.generation.source == "llm" and (backend is None or backend.image is None):
         raise ValueError("source written by an LLM runs only in a container; pass a backend")
-    if request.llm is None:
+    return _paired(request.llm, broker)
+
+
+def _paired(llm: LLM | None, broker: Broker | None) -> Broker | None:
+    if llm is None:
         return None
-    if broker is not None and broker.llm != request.llm:
+    if broker is not None and broker.llm != llm:
         raise ValueError("the broker was made for other LLM settings")
-    return broker or Broker.open(request.llm)
+    return broker or Broker.open(llm)
 
 
 def _create(
