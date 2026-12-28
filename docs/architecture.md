@@ -34,7 +34,7 @@ dependent work. Independent testing follows a frozen winner and exact refitted m
 
 Create these modules as their first behavior arrives. Current modules:
 domain, factory (the data-free source contract), registry, specification, rules, planning,
-compilation, search, evaluation, worker, backends, store, runtime, reports and api.
+compilation, search, evaluation, worker, backends, store, runtime, finalization, reports and api.
 `import ageml` stays free of scientific dependencies; users import `ageml.api`.
 
 Each run owns one directory: `state.sqlite` holds the authoritative records and
@@ -43,6 +43,12 @@ Each run owns one directory: `state.sqlite` holds the authoritative records and
 The coordinator owns local SQLite state and immutable artifact references. Tracking
 is an observer. The benchmark repository consumes distributions through the public
 API and owns campaigns, datasets, baselines and paper-specific analyses.
+
+## Finalization
+
+`selection`, `final-model`, `test-started` and `final-evaluation` are write-once records
+committed in that order, so a restart continues from the last one. `test-started` precedes
+the first exposure of test features. Models are deserialized only inside workers.
 
 ## Run lifecycle
 

@@ -27,7 +27,7 @@ def run_pipeline() -> None:
     )
     spec = specification.load_specification(examples / "mixed-classification.yaml")
     result = api.run(frame, spec, runs_dir=Path("runs"))
-    if api.load_run(result.directory) != result or result.best is None:
+    if api.load_run(result.directory) != result or result.final_evaluation is None:
         raise RuntimeError("The installed wheel could not run and recover a pipeline")
     print(f"Pipeline ran from the installed wheel: {result.best.score:.2f}")
 

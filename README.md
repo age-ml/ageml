@@ -3,7 +3,7 @@
 A clean reimplementation of specification-driven agentic AutoML.
 
 Implemented so far: strict YAML specifications for classification and regression, planned under
-declarative constraints, compiled into a reviewed template and executed with complete provenance (roadmap stages S1-S4).
+declarative constraints, compiled into a reviewed template and executed with complete provenance (roadmap stages S1-S5).
 
 ~~~bash
 ageml validate specification.yaml
@@ -19,7 +19,8 @@ from ageml.api import load_run, run
 from ageml.specification import load_specification
 
 result = run(frame, load_specification(Path("specification.yaml")), runs_dir=Path("runs"))
-print(result.best)  # chosen on validation evidence; test rows stay reserved
+print(result.best.score)  # validation evidence, the only selection signal
+print(result.final_evaluation)  # one independent test of the frozen, refitted winner
 assert load_run(result.directory) == result
 ~~~
 
@@ -61,7 +62,7 @@ uv run poe install-hooks
 
 - [Architecture](docs/architecture.md): ownership, boundaries and scientific contracts.
 - [Complete reimplementation plan](docs/reimplementation-plan.md): ordered TDD stages.
-- [Next slice](docs/next-step.md): cross-validation, selection and final evaluation.
+- [Next slice](docs/next-step.md): source verification and isolated execution.
 - [Provenance](docs/provenance.md) and [reuse ledger](docs/reuse-ledger.md).
 - [Release policy](docs/releases.md).
 

@@ -1,4 +1,4 @@
-# Next development slice: S5
+# Next development slice: S6
 
-Cross-validation, selection and final evaluation. The acceptance tests and gate are listed
-under S5 in the [complete roadmap](reimplementation-plan.md).
+Source verification and isolated execution. The acceptance tests and gate are listed under
+S6 in the [complete roadmap](reimplementation-plan.md).

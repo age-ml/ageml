@@ -9,7 +9,7 @@ packaged examples in `src/ageml/resources/examples` are validated by the test su
 | `version` | The integer 1 |
 | `task` | `classification` or `regression` |
 | `columns` | Column roles; every data column must be declared |
-| `evaluation` | `metric`, `split_seed`, `test_fraction`, `validation_fraction` |
+| `evaluation` | `metric`, `split_seed`, `test_fraction`, `folds`, `validation_fraction` |
 | `budget` | `trials`, `fits`, `run_seconds`, `plans`, `planning_seconds` |
 | `execution` | `workers`, `threads`, `fit_seconds`, `max_attempts` |
 | `seeds` | `planning` selects which plans are proposed, and in which order; `estimator` lists the seeds every configuration is evaluated under |
@@ -18,7 +18,7 @@ packaged examples in `src/ageml/resources/examples` are validated by the test su
 
 ## Columns
 
-`target`, `numeric`, `categorical` and `ignored` are supported. `group`, `time`,
+`target`, `numeric`, `categorical`, `ignored`, `group` and `time` are supported.
 `sample_weight` and `sensitive` are recognized, but data using them fails preflight until
 the matching policy exists: they are never silently dropped.
 
@@ -77,6 +77,25 @@ whether the space is `complete`, `bounded` by the plan limit, `truncated` by the
 `unsatisfiable`, naming the conflicting rules. `seeds.planning` reproduces the proposal
 order; the sample is not claimed to be uniform.
 
+## Evaluation
+
+Test rows are reserved first, before profiling and planning. The remaining development rows
+form `folds` cross-validation folds, or one holdout of `validation_fraction` when `folds`
+is 1. Every configuration uses the same folds. Classification splits are stratified; `group`
+keeps related rows on one side of every split; `time` trains on the past only and never
+separates simultaneous rows. Impossible combinations, such as a class with too few rows,
+are rejected before a run exists.
+
+A trial's score is the mean over all folds and a configuration's is the mean over all
+estimator seeds. If any is missing there is no score. Metrics: `accuracy`,
+`balanced_accuracy`, `f1_macro`, `roc_auc`, `log_loss`, `r2`, `rmse`, `mae`.
+
+After the search, the best configuration (the earliest admitted on ties) is frozen, refitted
+on all development rows with `seeds.final` (by default the first estimator seed) and tested
+once. A failed refit prevents testing, a failed test never promotes another configuration,
+and a test interrupted without a durable outcome is recorded as such, not repeated.
+`--search-only` stops before this; `ageml finalize RUN_DIRECTORY` does it later.
+
 ## Execution and budgets
 
 Every plan contributes configurations in turn until its finite grid is covered. Ranges need
@@ -84,7 +103,8 @@ a search strategy, which arrives with S8; until then they are rejected before a 
 
 A configuration under one estimator seed is a trial. A configuration is admitted only if
 its complete seed group fits the remaining `trials` and `fits`, and it has an aggregate
-score only when every seed succeeded. Retries consume `fits`.
+score only when every seed succeeded. Retries consume `fits`, and one fit is always reserved for the
+final refit. `run_seconds` bounds the search, not finalization.
 
 Each fit runs in a fresh process that receives training rows, their labels and unlabeled
 rows to predict. Failures are classified as `invalid-configuration`, `code-defect`,
