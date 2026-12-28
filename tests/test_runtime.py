@@ -31,6 +31,8 @@ resume = partial(api.resume, finalize=False)
 class FakeBackend:
     """Predicts one constant label; `script` maps a call number to a failure."""
 
+    image: str | None = None
+
     def __init__(self, script: Callable[[int], Outcome | None] = lambda _: None) -> None:
         self.script, self.calls, self.lock = script, 0, threading.Lock()
         self.active = self.peak = 0
