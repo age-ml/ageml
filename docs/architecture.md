@@ -1,0 +1,40 @@
+# Architecture decisions
+
+The complete contracts and stage acceptance tests are in
+[reimplementation-plan.md](reimplementation-plan.md).
+
+## One scientific execution path
+
+Templates, LLM responses and human edits create versions of a data-free estimator
+factory. AGE-ML owns partitions, fitting, prediction validation, scoring, search,
+selection and final testing.
+
+Parameter identity is the structured triple of stable node occurrence, versioned
+candidate and parameter name. Native estimator paths are derived bindings.
+
+A logical trial evaluates one configuration and estimator seed under a fixed
+evaluation plan. Fold work items run in fresh workers. The coordinator requires all
+expected outcomes and aggregates across the declared seed set before informing HPO.
+
+Infrastructure retries add attempts. Source edits add revisions and invalidate
+dependent work. Independent testing follows a frozen winner and exact refitted model.
+
+## Boundaries
+
+| Boundary | Owns |
+|---|---|
+| domain | Immutable records, identities and outcomes |
+| specification | Strict loading, domains, references, roles and rule semantics |
+| planning | Bounded candidate production and independent validation |
+| compilation | Registry, templates, source revisions and source verification |
+| evaluation | Partitions, metrics, aggregation, selection and finalization |
+| runtime | Budgets, trial lifecycle, search coordination and resume |
+| adapters | Persistence, workers, providers, tracking and schedulers |
+| api / cli | User operations through the same application services |
+
+Create these modules as their first behavior arrives. S0 contains only package
+identity, resources and the CLI information surface.
+
+The coordinator owns local SQLite state and immutable artifact references. Tracking
+is an observer. The benchmark repository consumes distributions through the public
+API and owns campaigns, datasets, baselines and paper-specific analyses.
