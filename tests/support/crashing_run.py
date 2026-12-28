@@ -37,5 +37,6 @@ if __name__ == "__main__":
         load_specification(Path(spec)),
         runs_dir=Path(runs),
         backend=CrashBeforeCommit() if before else None,
+        finalize=False,
         observer=None if before else crash_after_commit,
     )

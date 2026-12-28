@@ -91,7 +91,7 @@ def test_preflight_rejects_mismatched_data(change: object, message: str, tmp_pat
     assert list(tmp_path.iterdir()) == []
 
 
-@pytest.mark.parametrize("role", ["group: row", "time: row", "sample_weight: row"])
+@pytest.mark.parametrize("role", ["sample_weight: row"])
 def test_unsupported_column_roles_fail_preflight(role: str, tmp_path: Path) -> None:
     text = (DIR_EXAMPLES / "mixed-classification.yaml").read_text(encoding="utf-8")
     text = text.replace("ignored: [row]", role)

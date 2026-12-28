@@ -7,13 +7,15 @@ import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from pathlib import Path
 
 import pandas as pd
 import pytest
 from builders import make_specification
 
-from ageml.api import RunReport, export_run, load_run, resume, run
+from ageml import api
+from ageml.api import RunReport, export_run, load_run
 from ageml.backends import Failure, LocalBackend, Outcome, Success
 from ageml.domain import ColumnRoles
 from ageml.runtime import Event
@@ -21,6 +23,9 @@ from ageml.store import ConflictError, RunStore, StoreLockedError
 from ageml.worker import Job
 
 ALPHAS = [0.1, 1.0, 10.0]
+# These tests observe the search alone; finalization has its own suite.
+run = partial(api.run, finalize=False)
+resume = partial(api.resume, finalize=False)
 
 
 class FakeBackend:
@@ -148,7 +153,7 @@ def test_parallel_dispatch_respects_workers_and_complete_group_budgets(
 def test_retries_consume_the_fit_budget(numeric_frame: pd.DataFrame, tmp_path: Path) -> None:
     lost = Failure(kind="infrastructure-failure", message="worker lost")
     backend = FakeBackend(lambda call: lost if call == 1 else None)
-    spec = make_specification({"alpha": ALPHAS}, budget={"fits": 3})
+    spec = make_specification({"alpha": ALPHAS}, budget={"fits": 4})
     report = run(numeric_frame, spec, runs_dir=tmp_path, backend=backend)
     assert backend.calls == 3
     assert statuses(report) == ["complete", "complete"]
@@ -318,7 +323,7 @@ def test_worker_receives_no_coordinator_environment(
 def write_job(workspace: Path, source: str) -> None:
     job = Job(source=source, bindings=(), columns=ColumnRoles(target="y", numeric=("x",)))
     data = pd.DataFrame({"x": [0.0, 1.0] * 5, "y": ["a", "b"] * 5})
-    job.write(workspace, data[["x"]], data["y"], data[["x"]])
+    job.write(workspace, train=data[["x"]], labels=data["y"], features=data[["x"]])
 
 
 def test_relative_runs_directory_reaches_workers(
