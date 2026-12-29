@@ -219,8 +219,11 @@ def test_cancellation_returns_promptly_but_keeps_the_slot(stub: Stub) -> None:
 
 @pytest.mark.parametrize("limit", [1, 3])
 def test_concurrent_callers_share_the_admission_limit(limit: int, stub: Stub) -> None:
+    together = threading.Barrier(limit)
+
     def answer(_: int) -> Reply:
-        time.sleep(0.05)
+        together.wait(10)  # as many as admitted do overlap, however slow the machine
+        time.sleep(0.05)  # and any beyond the limit would show
         return 200, OLLAMA_OK
 
     stub.script = answer
@@ -229,7 +232,7 @@ def test_concurrent_callers_share_the_admission_limit(limit: int, stub: Stub) ->
     for caller in callers:
         caller.start()
     for caller in callers:
-        caller.join(10)
+        caller.join(30)
     assert len(stub.requests) == 9
     assert stub.peak == limit
 
