@@ -159,3 +159,16 @@ def test_unknown_or_foreign_bindings_reject(frame: pd.DataFrame, tmp_path: Path)
             runs_dir=tmp_path,
         )
     assert list(tmp_path.iterdir()) == []
+
+
+def test_a_metric_the_model_cannot_support_rejects(frame: pd.DataFrame, tmp_path: Path) -> None:
+    nodes = (PLAN.nodes[0], PlanNode(node_id="classifier", candidate_id="svc@1"))
+    with pytest.raises(ValueError, match=r"svc@1 gives no probabilities.*log_loss"):
+        run_plan(
+            frame,
+            columns=COLUMNS,
+            plan=PipelinePlan(task="classification", nodes=nodes),
+            evaluation=EvaluationPlan(metric="log_loss"),
+            runs_dir=tmp_path,
+        )
+    assert list(tmp_path.iterdir()) == []

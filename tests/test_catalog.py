@@ -1,0 +1,278 @@
+"""S10 acceptance: every shipped candidate, parameter domain and capability is real."""
+
+import warnings
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pandas as pd
+import pytest
+from threadpoolctl import threadpool_limits
+
+from ageml.api import run
+from ageml.compilation import assign_seeds, render, validate_plan
+from ageml.domain import Binding, Choices, ColumnRoles, ParameterKey, PipelinePlan, PlanNode
+from ageml.factory import BuildContext
+from ageml.planning import enumerate_plans, profile
+from ageml.registry import COLUMN_TRANSFORMER, COMPONENTS, Component, canonical_value
+from ageml.resources import DIR_EXAMPLES
+from ageml.specification import load_specification
+from ageml.verification import verify
+from ageml.worker import build, observe
+
+type Values = dict[str, tuple[list[Any], list[Any]]]  # accepted and rejected
+
+TREE: Values = {
+    "max_depth": ([None, 1, 5], [0, 2.0]),
+    "min_samples_leaf": ([1, 3], [0, 0.1]),
+}
+FOREST: Values = {
+    **TREE,
+    "n_estimators": ([1, 5], [0]),
+    "max_features": (["sqrt", "log2", 0.5, 1.0, None], ["auto", 0.0, 1.5]),
+}
+BOOSTING: Values = {
+    **TREE,
+    "learning_rate": ([0.1, 1.0], [0.0]),
+    "max_iter": ([1, 5], [0]),
+    "max_leaf_nodes": ([None, 2, 31], [1]),
+    "l2_regularization": ([0.0, 1.0], [-1.0]),
+}
+KERNEL: Values = {
+    "C": ([0.1, 10.0], [0.0]),
+    "kernel": (["linear", "poly", "rbf", "sigmoid"], ["precomputed"]),
+    "gamma": (["scale", "auto", 0.1], [0.0, "none"]),
+}
+NEIGHBORS: Values = {"n_neighbors": ([1, 5], [0]), "weights": (["uniform", "distance"], ["other"])}
+MLP: Values = {
+    "hidden_layer_sizes": ([(4,), (4, 2)], [(0,), 4]),
+    "alpha": ([0.0, 0.1], [-0.1]),
+    "max_iter": ([20], [0]),
+}
+# Every advertised parameter.
+VALUES: dict[str, Values] = {
+    "simple_imputer@1": {
+        "strategy": (["mean", "median", "most_frequent"], ["constant"]),
+        "add_indicator": ([True, False], [1]),
+    },
+    "iterative_imputer@1": {"max_iter": ([1, 5], [0]), "tol": ([0.001], [0.0])},
+    "categorical_imputer@1": {"strategy": (["most_frequent", "constant"], ["mean"])},
+    "standard_scaler@1": {"with_mean": ([True, False], [0]), "with_std": ([True, False], [0])},
+    "min_max_scaler@1": {
+        "feature_range": ([(0.0, 1.0), (-1.0, 1.0)], [(0.0,)]),
+        "clip": ([True, False], [0]),
+    },
+    "robust_scaler@1": {
+        "with_centering": ([True, False], [0]),
+        "with_scaling": ([True, False], [0]),
+    },
+    "one_hot_encoder@1": {"min_frequency": ([None, 1, 3], [0])},
+    "ordinal_encoder@1": {},
+    "logistic_regression@1": {"alpha": ([0.1, 1.0], [0.0]), "max_iter": ([50], [0])},
+    "decision_tree_classifier@1": TREE,
+    "random_forest_classifier@1": FOREST,
+    "hist_gradient_boosting_classifier@1": BOOSTING,
+    "svc@1": KERNEL,
+    "k_neighbors_classifier@1": NEIGHBORS,
+    "mlp_classifier@1": MLP,
+    "ridge@1": {"alpha": ([0.0, 1.0], [-1.0])},
+    "elastic_net@1": {
+        "alpha": ([0.01, 1.0], [0.0]),
+        "l1_ratio": ([0.0, 0.5, 1.0], [1.5]),
+        "max_iter": ([1000], [0]),
+    },
+    "decision_tree_regressor@1": TREE,
+    "random_forest_regressor@1": FOREST,
+    "hist_gradient_boosting_regressor@1": BOOSTING,
+    "svr@1": {**KERNEL, "epsilon": ([0.0, 0.1], [-0.1])},
+    "k_neighbors_regressor@1": NEIGHBORS,
+    "mlp_regressor@1": MLP,
+}
+MODELS = [name for name, item in COMPONENTS.items() if item.estimates]
+TRANSFORMERS = [name for name in VALUES if name not in MODELS]
+
+
+def test_the_table_covers_the_whole_catalog() -> None:
+    advertised = {name: set(item.parameters) for name, item in COMPONENTS.items()}
+    del advertised[COLUMN_TRANSFORMER]
+    assert {name: set(values) for name, values in VALUES.items()} == advertised
+
+
+def test_the_reference_documents_every_component() -> None:
+    text = (Path(__file__).parents[1] / "docs" / "specification.md").read_text(encoding="utf-8")
+    rows = [line for line in text.splitlines() if line.startswith("|")]
+    for name in VALUES:
+        (row,) = (line for line in rows if f"`{name}`" in line)
+        assert COMPONENTS[name].missing in row
+        assert all(f"`{parameter}`" in row for parameter in VALUES[name])
+
+
+def fixture(item: Component, missing: bool = False) -> tuple[pd.DataFrame, pd.Series]:
+    rng = np.random.default_rng(0)
+    if item.accepts == {"categorical"}:
+        data = pd.DataFrame({c: rng.choice(["red", "green", "blue"], 40) for c in "ab"})
+    else:
+        data = pd.DataFrame(rng.normal(size=(40, 2)), columns=["a", "b"])
+    if missing:
+        data.loc[::7, "a"] = None
+    signal = rng.normal(size=40)
+    target = signal if item.estimates == "regression" else np.where(signal > 0, "yes", "no")
+    return data, pd.Series(target)
+
+
+def construct(name: str, values: dict[str, Any]) -> Any:
+    """The component alone, through the plan, template, verifier and binding check."""
+    # Only the shape of the plan matters here, so it may lack an estimator.
+    plan = PipelinePlan(
+        task=COMPONENTS[name].estimates or "classification",
+        nodes=(PlanNode(node_id="only", candidate_id=name),),
+    )
+    source, _ = render(plan)
+    assert verify(source, plan).admitted
+    bindings = tuple(
+        Binding(
+            key=ParameterKey(node_id="only", candidate_id=name, name=parameter),
+            value=canonical_value(name, parameter, value),
+        )
+        for parameter, value in values.items()
+    )
+    bindings += assign_seeds(plan, 0)
+    built = build(source, BuildContext(bindings, ColumnRoles(target="y", numeric=("a", "b"))))
+    assert observe(built, bindings) == bindings
+    return built
+
+
+def use(name: str, values: dict[str, Any], missing: bool = False) -> np.ndarray:
+    data, target = fixture(COMPONENTS[name], missing)
+    built = construct(name, {**COMPONENTS[name].defaults, **values})
+    # Parallel tests would otherwise fight over cores, as each fit takes all of them.
+    with threadpool_limits(1), warnings.catch_warnings():
+        warnings.simplefilter("ignore")  # tiny fits need not converge
+        built.fit(data, target)
+        output = built.predict(data) if name in MODELS else built.transform(data)
+        if COMPONENTS[name].probabilities and COMPONENTS[name].estimates == "classification":
+            assert built.predict_proba(data).shape == (40, 2)
+    assert len(output) == 40
+    return np.asarray(output)
+
+
+@pytest.mark.parametrize(
+    ("name", "parameter"), [(name, parameter) for name in VALUES for parameter in VALUES[name]]
+)
+def test_every_advertised_value_binds_and_fits(name: str, parameter: str) -> None:
+    accepted, rejected = VALUES[name][parameter]
+    for value in accepted:
+        output = use(name, {parameter: value})
+        if COMPONENTS[name].estimates == "regression":
+            assert np.isfinite(output).all()
+    for value in rejected:
+        with pytest.raises(ValueError):
+            canonical_value(name, parameter, value)
+
+
+@pytest.mark.parametrize("name", VALUES)
+def test_declared_handling_of_missing_values_is_true(name: str) -> None:
+    handling = COMPONENTS[name].missing
+    if handling == "rejects":
+        with pytest.raises(ValueError, match="NaN"):
+            use(name, {}, missing=True)
+        return
+    output = use(name, {}, missing=True)
+    if name in TRANSFORMERS:
+        assert pd.isna(output).any() == (handling == "keeps")
+
+
+@pytest.mark.parametrize("name", [n for n in MODELS if COMPONENTS[n].estimates == "classification"])
+def test_declared_probabilities_are_true(name: str) -> None:
+    assert hasattr(construct(name, {}), "predict_proba") == COMPONENTS[name].probabilities
+
+
+@pytest.mark.parametrize("name", ["one_hot_encoder@1", "ordinal_encoder@1"])
+def test_encoders_accept_unseen_and_missing_categories(name: str) -> None:
+    data, target = fixture(COMPONENTS[name], missing=True)
+    built = construct(name, {}).fit(data, target)
+    unseen = pd.DataFrame({"a": ["violet", None], "b": ["red", "violet"]})
+    codes = built.transform(unseen)
+    assert np.isfinite(codes).all()
+    if name == "ordinal_encoder@1":
+        assert codes[:, 0].tolist() == [-1, -2]  # unseen and missing stay distinguishable
+
+
+def table(task: str) -> pd.DataFrame:
+    """A leading target, missing values in both kinds and categories unseen in training."""
+    rng = np.random.default_rng(2)
+    size = 150
+    frame = pd.DataFrame(
+        {
+            "target": np.zeros(size),
+            "number_1": rng.normal(size=size),
+            "category_1": rng.choice(["red", "green"], size),
+            "number_2": rng.normal(size=size),
+        }
+    )
+    signal = frame["number_1"] + (frame["category_1"] == "red")
+    frame["target"] = np.where(signal > 0.5, "a", "b") if task == "classification" else signal
+    frame.loc[::9, "number_2"] = np.nan
+    frame.loc[::13, "category_1"] = None
+    frame.loc[::17, "category_1"] = [f"rare-{i}" for i in range(len(frame.loc[::17]))]
+    return frame
+
+
+@pytest.mark.parametrize("task", ["classification", "regression"])
+def test_default_profile_offers_the_catalog_and_runs(task: str, tmp_path: Path) -> None:
+    spec = load_specification(DIR_EXAMPLES / f"default-{task}.yaml")
+    offered = {candidate.use for candidate in spec.pipeline[-1].candidates}
+    assert offered == {name for name in MODELS if COMPONENTS[name].estimates == task}
+    offered |= {c.use for r in spec.pipeline[0].routes for s in r.steps for c in s.candidates}
+    assert offered >= set(TRANSFORMERS)
+
+    small = spec.budget.model_copy(update={"trials": 6, "plans": 6})
+    evaluation = spec.evaluation.model_copy(update={"folds": 1})
+    execution = spec.execution.model_copy(update={"workers": 3})
+    spec = spec.model_copy(
+        update={"budget": small, "evaluation": evaluation, "execution": execution}
+    )
+    report = run(table(task), spec, runs_dir=tmp_path)
+    assert [c.status for c in report.configurations] == ["complete"] * 6
+    assert report.final_evaluation is not None
+    assert report.final_evaluation.status == "complete"
+
+
+@pytest.mark.parametrize("task", ["classification", "regression"])
+def test_default_profile_scales_and_one_hot_encodes_where_it_matters(task: str) -> None:
+    spec = load_specification(DIR_EXAMPLES / f"default-{task}.yaml")
+    spec = spec.model_copy(update={"budget": spec.budget.model_copy(update={"plans": 100})})
+    facts = profile(spec, table(task))
+    assert (facts.columns_with_missing, facts.numeric_with_missing) == (2, 1)
+    report = enumerate_plans(spec, facts)
+    assert report.status == "complete"
+    seen = set()
+    for planned in report.plans:
+        chosen = {c.step_id: c.candidate_id for c in planned.selection}
+        model = str(chosen["model"])
+        seen.add(model)
+        if not any(tree in model for tree in ("tree", "forest", "boosting")):
+            assert chosen["scaler"] is not None
+            assert chosen["encoder"] == "one_hot_encoder@1"
+    assert seen == {c.use for c in spec.pipeline[-1].candidates}
+
+
+def test_an_undeclared_parameter_gets_a_default_that_works(tmp_path: Path) -> None:
+    text = (DIR_EXAMPLES / "mixed-classification.yaml").read_text(encoding="utf-8")
+    declared = "                parameters:\n                  strategy: [most_frequent]\n"
+    assert text.count(declared) == 1
+    columns = {"target": "y", "number_1": "x", "category_1": "colour", "number_2": "row"}
+    data = table("classification").rename(columns=columns)
+    spec = load_specification(text.replace(declared, ""))
+    report = run(data, spec, runs_dir=tmp_path, finalize=False)
+    (configuration,) = report.configurations
+    assert configuration.status == "complete"
+    chosen = {b.key.node_id: b.value for b in configuration.configuration.bindings}
+    assert chosen["categorical_imputer"] == "most_frequent"
+    constant = load_specification(text.replace("[most_frequent]", "[constant]"))
+    (planned,) = enumerate_plans(constant, profile(constant, data)).plans
+    domains = {d.key.node_id: d.domain for d in planned.plan.domains}
+    assert domains["categorical_imputer"] == Choices(values=("constant",))
+    lacking = configuration.plan.model_copy(update={"domains": ()})
+    with pytest.raises(ValueError, match=r"categorical_imputer.*strategy.*needs a domain"):
+        validate_plan(lacking)

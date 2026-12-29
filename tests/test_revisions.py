@@ -512,3 +512,26 @@ def test_revisions_from_the_command_line(
     comment(folder)
     assert main(["revise", str(first.directory), "--edit", str(folder)]) == 2
     assert "container" in capsys.readouterr().err
+
+
+def test_a_metric_the_models_cannot_support_is_refused(
+    numeric_frame: pd.DataFrame, tmp_path: Path
+) -> None:
+    spec = make_specification(use="svc@1")
+    first = api.run(numeric_frame, spec, runs_dir=tmp_path, backend=Container())
+    with pytest.raises(ValueError, match=r"svc@1 gives no probabilities.*roc_auc"):
+        api.preview_revision(first.directory, metric="roc_auc", backend=Container())
+    assert api.preview_revision(first.directory, metric="f1_macro", backend=Container()).fits == 0
+
+
+def test_a_revised_plan_still_needs_to_handle_missing_values(
+    numeric_frame: pd.DataFrame, tmp_path: Path
+) -> None:
+    first = api.run(numeric_frame, two_plans(), runs_dir=tmp_path / "runs", backend=Container())
+    folder = export(first, tmp_path / "edit")
+    file = folder / "plan.json"
+    content = json.loads(file.read_text(encoding="utf-8"))
+    content["nodes"] = [n for n in content["nodes"] if n["node_id"] != "imputer"]
+    file.write_text(json.dumps(content), encoding="utf-8")
+    with pytest.raises(ValueError, match="model cannot receive missing values"):
+        api.preview_revision(first.directory, edit=folder, backend=Container())

@@ -157,3 +157,19 @@ def test_schema_is_generated_from_the_validated_model() -> None:
     schema = Specification.model_json_schema()
     assert json.dumps(schema)
     assert set(schema["required"]) == {"version", "task", "columns", "evaluation", "pipeline"}
+
+
+@pytest.mark.parametrize("metric", ["roc_auc", "log_loss"])
+def test_a_probability_metric_rejects_models_without_probabilities(metric: str) -> None:
+    text = BASE.replace("metric: accuracy", f"metric: {metric}")
+    assert load_specification(text)
+    issues = rejected(text + "      - use: svc@1\n")
+    assert list(issues) == ["pipeline.1.candidates.1.use"]
+    assert "probabilities" in issues["pipeline.1.candidates.1.use"]
+
+
+def test_an_unknown_model_is_reported_once() -> None:
+    with pytest.raises(SpecificationError) as error:
+        text = BASE.replace("metric: accuracy", "metric: roc_auc")
+        load_specification(text.replace("mlp_classifier@1", "magic@1"))
+    assert [issue.path for issue in error.value.issues] == ["pipeline.1.candidates.0.use"]

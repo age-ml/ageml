@@ -29,6 +29,7 @@ PROFILE = DataProfile(
     numeric_features=2,
     categorical_features=0,
     columns_with_missing=1,
+    numeric_with_missing=1,
     max_categories=0,
     classes=2,
     minority_fraction=0.4,
@@ -177,6 +178,62 @@ def test_solver_validator_and_reference_agree(generated: list[dict[str, Any]]) -
     assert as_set(s for s in everything if admissible(spec, s, PROFILE)) == expected
 
 
+def optional_imputers(content: dict[str, Any], *positions: int) -> dict[str, Any]:
+    for position in positions:
+        content["pipeline"][position]["optional"] = True
+    return content
+
+
+def test_missing_values_need_an_imputer_only_before_a_model_that_rejects_them() -> None:
+    content, tree = optional_imputers(document(), 0), "decision_tree_classifier@1"
+    content["pipeline"][2]["candidates"] = [{"use": MODELS[0]}, {"use": tree}]
+    spec = specification(content)
+    found = selections(spec)
+    assert {s["model"] for s in found if s["imputer"] is None} == {tree}
+    assert len(found) == 2 * 3 * 2 + 3
+    complete = PROFILE.model_copy(update={"numeric_with_missing": 0})
+    assert len(selections(spec, complete)) == 3 * 3 * 2
+
+
+def test_either_of_two_imputers_is_enough() -> None:
+    content = optional_imputers(document(), 0)
+    second = {"id": "again", "optional": True, "candidates": [{"use": IMPUTERS[0]}]}
+    content["pipeline"].insert(1, second)
+    found = selections(specification(content))
+    assert not any(s["imputer"] is None and s["again"] is None for s in found)
+    assert len(found) == (3 * 2 - 1) * 3 * 2
+
+
+def test_an_imputer_after_the_rejecting_step_or_on_another_route_does_not_help() -> None:
+    encoded = [
+        {"id": "fill", "candidates": [{"use": "categorical_imputer@1"}]},
+        {"id": "encode", "candidates": [{"use": "one_hot_encoder@1"}]},
+    ]
+    routes = [
+        {
+            "id": "n",
+            "columns": "numeric",
+            "steps": [
+                {"id": "imputer", "optional": True, "candidates": [{"use": IMPUTERS[0]}]},
+            ],
+        },
+        {"id": "c", "columns": "categorical", "steps": encoded},
+    ]
+    content = document()
+    content["columns"]["categorical"] = ["colour"]
+    content["pipeline"] = [{"id": "routing", "routes": routes}, content["pipeline"][2]]
+    found = selections(specification(content))
+    assert len(found) == 2 and all(s["imputer"] == IMPUTERS[0] for s in found)
+
+
+def test_impossible_imputation_is_named() -> None:
+    content = document()
+    del content["pipeline"][0]
+    report = enumerate_plans(specification(content), PROFILE)
+    assert report.status == "unsatisfiable"
+    assert report.conflicting_rules == ("missing-values-need-imputation",)
+
+
 def test_contradiction_names_the_rules_involved() -> None:
     contradiction = [
         {"id": "needs-scaler", "require": [{"step": "scaler"}]},
@@ -293,6 +350,7 @@ def test_profile_summarizes_only_the_rows_it_receives() -> None:
     summary = profile(spec, frame().iloc[10:40])
     assert (summary.rows, summary.columns_with_missing, summary.classes) == (30, 0, 2)
     assert profile(spec, frame()).columns_with_missing == 1
+    assert profile(spec, frame()).numeric_with_missing == 1
 
 
 def test_public_planning_profiles_development_rows_only() -> None:
