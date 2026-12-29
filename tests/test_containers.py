@@ -246,3 +246,22 @@ def test_the_command_line_runs_and_finalizes_in_containers(
     assert main(["finalize", str(directory)]) == 2  # it cannot leave its image
     assert main(["finalize", str(directory), "--image", IMAGE]) == 0
     assert "test accuracy" in capsys.readouterr().out
+
+
+@pytest.mark.container
+def test_an_edited_pipeline_runs_in_the_container(
+    numeric_frame: pd.DataFrame, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    spec = make_specification({"alpha": [0.1, 1.0]})
+    runs, folder = tmp_path / "runs", tmp_path / "edit"
+    first = api.run(numeric_frame, spec, runs_dir=runs, backend=ContainerBackend(IMAGE))
+    assert main(["export", str(first.directory), str(folder)]) == 0
+    source = (folder / "pipeline.py").read_text(encoding="utf-8")
+    (folder / "pipeline.py").write_text(f"{source}# edited\n", encoding="utf-8")
+    command = ["revise", str(first.directory), "--edit", str(folder), "--image", IMAGE]
+    assert main(command) == 0
+    assert "0 fits reused, 2 to run again" in capsys.readouterr().out
+    (second,) = [api.load_run(d) for d in runs.iterdir() if d != first.directory]
+    assert [c.revision.origin for c in second.configurations] == ["human"] * 2
+    assert [c.score for c in second.configurations] == [c.score for c in first.configurations]
+    assert second.final_evaluation is not None and second.final_evaluation.status == "complete"

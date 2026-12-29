@@ -5,7 +5,6 @@ import os
 import subprocess
 import sys
 import threading
-import time
 from collections.abc import Callable
 from functools import partial
 from pathlib import Path
@@ -16,16 +15,16 @@ import pytest
 from builders import make_specification
 from hypothesis import given, settings
 from hypothesis import strategies as st
+from scoring import ScoringBackend
 from scripted import LLM_SETTINGS, ScriptedBroker
 
 from ageml import api
-from ageml.backends import Failure, LocalBackend, Outcome, Success
+from ageml.backends import Failure, LocalBackend
 from ageml.compilation import validate_bindings
 from ageml.domain import Choices, ParameterDomain, ParameterKey, PipelinePlan, PlanNode, Range
 from ageml.runtime import Event
 from ageml.search import Proposal, Search
 from ageml.specification import SearchPolicy, Seeds
-from ageml.worker import Job
 
 ADAPTIVE = ["random", "tpe"]
 LOG_C = {"low": 0.001, "high": 1000.0, "log": True}
@@ -229,30 +228,6 @@ def test_a_dropped_plan_is_never_proposed_again(strategy: str) -> None:
     assert [p.plan for p in drive(search, 9)] == [second] * 4
 
 
-class ScoringBackend:
-    """Predicts more labels correctly the closer `alpha` is to 100, without fitting."""
-
-    image: str | None = None
-
-    def __init__(self, script: Callable[[int], Outcome | None] = lambda _: None) -> None:
-        self.script, self.calls, self.lock = script, 0, threading.Lock()
-
-    def execute(self, workspace: Path, seconds: float, cancel: threading.Event) -> Outcome:
-        with self.lock:
-            self.calls += 1
-            number = self.calls
-        time.sleep(0.02 if number % 2 else 0.001)  # finish out of order
-        if (outcome := self.script(number)) is not None:
-            return outcome
-        features = pd.read_pickle(workspace / "features.pkl")
-        job = Job.model_validate_json((workspace / "job.json").read_text(encoding="utf-8"))
-        c = next(b.value for b in job.bindings if b.key.name == "alpha")
-        assert isinstance(c, float)
-        threshold = abs(math.log10(c) - 2)
-        labels = tuple("yes" if signal > threshold else "no" for signal in features["signal"])
-        return Success(row_ids=tuple(features.index.tolist()), labels=labels, observed=job.bindings)
-
-
 def make_ranged(strategy: str, **sections: Any) -> Any:
     settings = {"search": {"strategy": strategy, "batch": 3}, "budget": {"trials": 14}}
     return make_specification({"alpha": LOG_C}, **{**settings, **sections})
@@ -428,11 +403,14 @@ def test_search_settings_are_checked_and_used(numeric_frame: pd.DataFrame, tmp_p
 def test_an_endless_space_without_source_ends_the_search(
     strategy: str, numeric_frame: pd.DataFrame, tmp_path: Path
 ) -> None:
-    class Container(ScoringBackend):
-        image = "pretend"
-
     spec = make_ranged(strategy, generation={"source": "llm", "repairs": 0}, llm=LLM_SETTINGS)
     broker = ScriptedBroker(lambda _: {"source": "import os\n"})
-    report = run(numeric_frame, spec, runs_dir=tmp_path, backend=Container(), broker=broker)
+    report = run(
+        numeric_frame,
+        spec,
+        runs_dir=tmp_path,
+        backend=ScoringBackend(image="pretend"),
+        broker=broker,
+    )
     assert report.state == "complete" and report.configurations == ()
     assert report.reason == "every proposal was evaluated"
