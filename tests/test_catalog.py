@@ -49,6 +49,7 @@ MLP: Values = {
     "alpha": ([0.0, 0.1], [-0.1]),
     "max_iter": ([20], [0]),
 }
+CLUSTERS: tuple[list[Any], list[Any]] = ([2, 5], [1])
 # Every advertised parameter.
 VALUES: dict[str, Values] = {
     "simple_imputer@1": {
@@ -87,6 +88,30 @@ VALUES: dict[str, Values] = {
     "svr@1": {**KERNEL, "epsilon": ([0.0, 0.1], [-0.1])},
     "k_neighbors_regressor@1": NEIGHBORS,
     "mlp_regressor@1": MLP,
+    "k_means@1": {
+        "n_clusters": CLUSTERS,
+        "init": (["k-means++", "random"], ["other"]),
+        "n_init": ([1, 3], [0]),
+    },
+    "mini_batch_k_means@1": {
+        "n_clusters": CLUSTERS,
+        "batch_size": ([8, 100], [0]),
+        "n_init": ([1, 3], [0]),
+    },
+    "bisecting_k_means@1": {
+        "n_clusters": CLUSTERS,
+        "bisecting_strategy": (["biggest_inertia", "largest_cluster"], ["other"]),
+    },
+    "birch@1": {
+        "n_clusters": CLUSTERS,
+        "threshold": ([0.1, 0.3], [0.0]),
+        "branching_factor": ([2, 50], [1]),
+    },
+    "gaussian_mixture@1": {
+        "n_components": CLUSTERS,
+        "covariance_type": (["full", "tied", "diag", "spherical"], ["other"]),
+        "reg_covar": ([0.0, 0.001], [-1.0]),
+    },
 }
 MODELS = [name for name, item in COMPONENTS.items() if item.estimates]
 TRANSFORMERS = [name for name in VALUES if name not in MODELS]
