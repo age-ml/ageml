@@ -2,10 +2,13 @@
 
 import hashlib
 import json
+import re
 from collections.abc import Iterator
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
+
+from ageml import defaults
 
 SCHEMA_VERSION = 1
 
@@ -13,6 +16,25 @@ type Value = bool | int | float | str | tuple[Value, ...] | None
 type Task = Literal["classification", "regression"]
 type Label = bool | int | float | str
 type ColumnKind = Literal["numeric", "categorical"]
+
+
+UNITS = {"ms": 0.001, "s": 1, "m": 60, "h": 3600, "d": 86400}
+
+
+def seconds(raw: object) -> object:
+    """Convert a duration such as `90s` or `1h30m`; a bare number counts seconds."""
+    if not isinstance(raw, str):
+        return raw
+    text = raw.replace(" ", "")
+    if re.fullmatch(r"[0-9]+(\.[0-9]+)?", text):
+        return float(text)
+    part = r"([0-9]+(?:\.[0-9]+)?)(ms|s|m|h|d)"
+    if not re.fullmatch(f"(?:{part})+", text):
+        raise ValueError(f"{raw!r} is not a duration such as 90s, 30m or 1h30m")
+    return float(sum(float(number) * UNITS[unit] for number, unit in re.findall(part, text)))
+
+
+type Duration = Annotated[float, BeforeValidator(seconds, json_schema_input_type=float | str)]
 
 
 class Record(BaseModel):
@@ -173,10 +195,10 @@ class DataProfile(Record):
 
 class EvaluationPlan(Record):
     metric: str
-    split_seed: int = 0
-    test_fraction: float = Field(default=0.2, gt=0, lt=1)
-    folds: int = Field(default=1, ge=1)  # 1 is a holdout of validation_fraction
-    validation_fraction: float = Field(default=0.25, gt=0, lt=1)
+    split_seed: int = defaults.SPLIT_SEED
+    test_fraction: float = Field(default=defaults.TEST_FRACTION, gt=0, lt=1)
+    folds: int = Field(default=defaults.FOLDS, ge=1)  # 1 is a holdout of validation_fraction
+    validation_fraction: float = Field(default=defaults.VALIDATION_FRACTION, gt=0, lt=1)
 
 
 class Fold(Record):

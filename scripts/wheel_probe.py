@@ -18,6 +18,7 @@ def run_pipeline(extra: str) -> None:
     pandas = importlib.import_module("pandas")
     api = importlib.import_module("ageml.api")
     specification = importlib.import_module("ageml.specification")
+    settings = importlib.import_module("ageml.settings")
     examples = importlib.import_module("ageml.resources").DIR_EXAMPLES
     frame = pandas.DataFrame(
         {
@@ -29,12 +30,12 @@ def run_pipeline(extra: str) -> None:
     )
     specs = {f.name: specification.load_specification(f) for f in examples.glob("*.yaml")}
     spec = specs["mixed-classification.yaml"]
-    adaptive = spec.model_copy(update={"search": specification.SearchPolicy(strategy="tpe")})
+    adaptive = spec.model_copy(update={"search": settings.SearchPolicy(strategy="tpe")})
     tracking = importlib.import_module("ageml.tracking")
-    uri = Path("tracked").resolve().as_uri()
+    uri = tracking.local_store(Path("tracked"))
     uses: dict[str, Callable[[], Any]] = {
         "tpe": lambda: api.run(frame, adaptive, runs_dir=Path("adaptive")),
-        "mlflow": lambda: tracking.MlflowObserver(Path("runs"), uri=uri),
+        "mlflow": lambda: tracking.MlflowObserver(uri=uri),
     }
     for name, use in uses.items():
         if name == extra:

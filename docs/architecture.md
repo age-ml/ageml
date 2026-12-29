@@ -33,7 +33,7 @@ dependent work. Independent testing follows a frozen winner and exact refitted m
 | api / cli | User operations through the same application services |
 
 Create these modules as their first behavior arrives. Current modules:
-domain, factory (the data-free source contract), registry, specification, rules, planning,
+defaults, settings, domain, factory (the data-free source contract), registry, specification, rules, planning,
 compilation, verification, llm, generation, judgments, search, evaluation, worker, backends, store, runtime, revisions, finalization, reports, api and tracking.
 `import ageml` stays free of scientific dependencies; users import `ageml.api`.
 
@@ -57,6 +57,13 @@ verified once per plan. Each trial then has its values and seeds read back from 
 constructed estimator before fitting, and a result is accepted only if they match.
 
 This is an admission check, not a sandbox: `LocalBackend` runs reviewed templates only.
+
+Source written by a model is the template with its step expressions replaced, so a model can
+vary neither the structure nor the surrounding code.
+
+`settings` gives each setting one path, from which its option and environment variable follow.
+Only the command line reads the environment; `load_specification` receives the result as
+overrides, so a run records the effective values and does not depend on where they came from.
 
 ## Isolated execution
 

@@ -1,5 +1,6 @@
 """Read models derived only from committed evidence."""
 
+import statistics
 from collections.abc import Sequence
 from functools import cached_property
 from pathlib import Path
@@ -18,6 +19,7 @@ from ageml.domain import (
     Partition,
     PipelinePlan,
     Record,
+    ScoreRole,
     SelectionRecord,
     Task,
     TestAccess,
@@ -29,16 +31,12 @@ from ageml.llm import LLM, Exchange
 from ageml.planning import PlanningReport
 from ageml.registry import METRICS
 from ageml.search import Proposal
-from ageml.specification import (
-    Budget,
-    Execution,
-    GenerationPolicy,
-    SearchPolicy,
-    Seeds,
-    Specification,
-)
+from ageml.settings import Budget, Execution, GenerationPolicy, SearchPolicy, Seeds
+from ageml.specification import Specification
 from ageml.store import AttemptReport, RunState, RunStore
 from ageml.verification import VerificationReport
+
+FILE_REPEATS = "repeats.json"  # marks a folder holding one run per repeat
 
 type Status = Literal["complete", "failed", "incomplete"]
 
@@ -113,6 +111,44 @@ class RunReport(Record):
             return True
         searched = self.state in ("complete", "budget-exhausted")
         return self.final_evaluation is not None or (searched and self.best is None)
+
+
+class ScoreSummary(Record):
+    """One kind of score over the repeats that reached it."""
+
+    role: ScoreRole
+    metric: str
+    scores: tuple[float, ...]
+    mean: float
+    deviation: float | None  # of a sample; None for a single score
+
+
+class RepeatReport(Record):
+    """Whole experiments that differ only in their seeds, in seed order."""
+
+    directory: Path
+    expected: int
+    runs: tuple[RunReport, ...]
+
+    @property
+    def summaries(self) -> tuple[ScoreSummary, ...]:
+        """Scores never stand for repeats that lack one; compare their number with `expected`."""
+        found: dict[ScoreRole, list[float]] = {}
+        for run in self.runs:
+            if run.best is not None and run.best.score is not None:
+                found.setdefault("validation", []).append(run.best.score)
+            if (final := run.final_evaluation) is not None and final.result is not None:
+                found.setdefault(final.result.score_role, []).append(final.result.score)
+        return tuple(
+            ScoreSummary(
+                role=role,
+                metric=self.runs[0].request.evaluation.metric,
+                scores=tuple(scores),
+                mean=statistics.fmean(scores),
+                deviation=statistics.stdev(scores) if len(scores) > 1 else None,
+            )
+            for role, scores in found.items()
+        )
 
 
 def best_configuration(

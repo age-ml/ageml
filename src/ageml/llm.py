@@ -18,34 +18,35 @@ from urllib.parse import urlsplit
 
 from pydantic import Field, model_validator
 
-from ageml.domain import Record
+from ageml import defaults
+from ageml.domain import Duration, Record
 
 MAX_RESPONSE_BYTES = 8 << 20
 POLL_SECONDS = 0.05
 GEMINI_URL = "https://generativelanguage.googleapis.com"
 
 
+def _address(settings: dict[str, Any]) -> str:
+    return GEMINI_URL if settings.get("provider") == "gemini" else defaults.LLM_BASE_URL
+
+
 class LLM(Record):
     """Non-secret provider settings; an API key is only ever named, never stored."""
 
-    provider: Literal["ollama", "gemini"]
+    provider: Literal["ollama", "gemini"] = defaults.LLM_PROVIDER
     model: str = Field(pattern=r"^[A-Za-z0-9][\w.:-]*(/[A-Za-z0-9][\w.:-]*)*$")
-    base_url: str | None = None  # Ollama needs one; Gemini has a public default
+    base_url: str = Field(default_factory=_address)
     api_key_env: str | None = None
-    temperature: float = Field(default=0.0, ge=0, le=2)
+    temperature: float = Field(default=defaults.LLM_TEMPERATURE, ge=0, le=2)
     seed: int | None = Field(default=None, ge=0, lt=2**31)
-    max_output_tokens: int = Field(default=8192, ge=1)
-    timeout_seconds: float = Field(default=300.0, gt=0)
-    max_attempts: int = Field(default=2, ge=1)
-    retry_seconds: float = Field(default=1.0, ge=0)
-    max_inflight: int = Field(default=1, ge=1)
+    max_output_tokens: int = Field(default=defaults.LLM_MAX_OUTPUT_TOKENS, ge=1)
+    timeout: Duration = Field(default=defaults.LLM_TIMEOUT, gt=0)
+    max_attempts: int = Field(default=defaults.LLM_ATTEMPTS, ge=1)
+    retry_delay: Duration = Field(default=defaults.LLM_RETRY_DELAY, ge=0)
+    max_inflight: int = Field(default=defaults.LLM_MAX_INFLIGHT, ge=1)
 
     @model_validator(mode="after")
     def _addressable(self) -> "LLM":
-        if self.base_url is None:
-            if self.provider == "ollama":
-                raise ValueError("ollama needs a base_url")
-            return self
         url = urlsplit(self.base_url)
         if url.scheme not in ("http", "https") or not url.hostname:
             raise ValueError("base_url must be an HTTP(S) URL")
@@ -166,7 +167,7 @@ class Broker:
             raise ValueError("the request was made for other LLM settings")
         failure = LLMFailure(kind="cancelled", message="cancelled before any request")
         for attempt in range(self.llm.max_attempts):
-            if attempt and not _pause(self.llm.retry_seconds * 2 ** (attempt - 1), stopped):
+            if attempt and not _pause(self.llm.retry_delay * 2 ** (attempt - 1), stopped):
                 return LLMFailure(kind="cancelled", message="cancelled between attempts")
             while not self._slots.acquire(timeout=POLL_SECONDS):
                 if stopped():
@@ -212,7 +213,7 @@ class Broker:
                 self._slots.release()
 
         threading.Thread(target=send, daemon=True).start()
-        deadline = time.monotonic() + self.llm.timeout_seconds
+        deadline = time.monotonic() + self.llm.timeout
         while True:
             try:
                 return future.result(POLL_SECONDS)
@@ -220,7 +221,7 @@ class Broker:
                 if stopped():
                     return LLMFailure(kind="cancelled", message="cancelled while waiting")
                 if not future.done() and time.monotonic() > deadline:
-                    message = f"no response in {self.llm.timeout_seconds:g} seconds"
+                    message = f"no response in {self.llm.timeout:g} seconds"
                     return LLMFailure(kind="timeout", message=message)
             except ProviderError as error:
                 message = str(error)[:2000]
@@ -265,7 +266,7 @@ def _ollama(request: LLMRequest, key: str | None) -> tuple[Completion, bool]:
     if llm.seed is not None:
         options["seed"] = llm.seed
     reply = _post(
-        f"{str(llm.base_url).rstrip('/')}/api/chat",
+        f"{llm.base_url.rstrip('/')}/api/chat",
         {
             "model": llm.model,
             "messages": [{"role": "user", "content": request.text}],
@@ -274,7 +275,7 @@ def _ollama(request: LLMRequest, key: str | None) -> tuple[Completion, bool]:
             "options": options,
         },
         {"Authorization": f"Bearer {key}"} if key else {},
-        llm.timeout_seconds,
+        llm.timeout,
     )
     completion = Completion(
         text=reply["message"]["content"],
@@ -296,13 +297,13 @@ def _gemini(request: LLMRequest, key: str | None) -> tuple[Completion, bool]:
     if llm.seed is not None:
         generation["seed"] = llm.seed
     reply = _post(
-        f"{(llm.base_url or GEMINI_URL).rstrip('/')}/v1beta/models/{llm.model}:generateContent",
+        f"{llm.base_url.rstrip('/')}/v1beta/models/{llm.model}:generateContent",
         {
             "contents": [{"role": "user", "parts": [{"text": request.text}]}],
             "generationConfig": generation,
         },
         {"x-goog-api-key": key} if key else {},
-        llm.timeout_seconds,
+        llm.timeout,
     )
     candidate = reply["candidates"][0]
     parts = candidate["content"]["parts"]

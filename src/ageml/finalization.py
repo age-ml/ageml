@@ -124,7 +124,7 @@ class Finalizer:
             job = self._job(selection, "refit")
             job.write(workspace, train=self.features.iloc[rows], labels=self.target.iloc[rows])
             outcome = self.backend.execute(
-                workspace, self.request.execution.fit_seconds, self.cancel
+                workspace, self.request.execution.max_fit_time, self.cancel
             )
             if not isinstance(outcome, Failure) and outcome.observed != job.bindings:
                 message = "the worker did not confirm the selected bindings"
@@ -155,7 +155,7 @@ class Finalizer:
             features=self.features.iloc[list(self.partition.test)],
             model=self.store.get_artifact(artifact),
         )
-        return self.backend.execute(workspace, self.request.execution.fit_seconds, self.cancel)
+        return self.backend.execute(workspace, self.request.execution.max_fit_time, self.cancel)
 
     def _recovered(self) -> Outcome:
         file: Path = self.store.workspace_path(TEST_WORKSPACE) / FILE_OUTCOME

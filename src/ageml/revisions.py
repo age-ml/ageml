@@ -34,7 +34,8 @@ from ageml.reports import Request, RunReport, TrialReport, fold_status
 from ageml.rules import judge, slots
 from ageml.runtime import Identities, trial_specs
 from ageml.search import Proposal
-from ageml.specification import Budget, Specification, plan_defects
+from ageml.settings import Budget
+from ageml.specification import Specification, plan_defects
 from ageml.store import AttemptReport
 from ageml.verification import verify
 

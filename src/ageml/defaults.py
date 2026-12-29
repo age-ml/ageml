@@ -1,0 +1,60 @@
+"""Default of every setting, in one place. A specification, `.env`, an environment variable or a
+command-line option replaces them; `ageml settings` shows what is in effect.
+
+Durations are in seconds here; everywhere else they also accept units, such as `30m`.
+"""
+
+from typing import Final
+
+# evaluation (the metric has no default)
+SPLIT_SEED = 0
+TEST_FRACTION = 0.2
+FOLDS = 1  # a holdout of VALIDATION_FRACTION
+VALIDATION_FRACTION = 0.25
+
+# budget
+TRIALS = 20
+FITS = None  # unlimited
+MAX_TIME = None  # unlimited
+PLANS = 10
+MAX_PLANNING_TIME = 10.0
+LLM_REQUESTS = 50
+
+# seeds
+PLANNING_SEED = 0
+SEARCH_SEED = 0
+ESTIMATOR_SEEDS = (0,)
+FINAL_SEED = None  # the first estimator seed
+REPEATS = 1
+
+# search
+SEARCH_STRATEGY: Final = "grid"
+SEARCH_BATCH = 4
+
+# execution
+WORKERS = 1
+THREADS = 1
+MAX_FIT_TIME = 300.0
+FIT_ATTEMPTS = 2
+
+# generation
+SOURCE: Final = "template"
+REPAIRS = 2
+
+# llm (the model has no default)
+LLM_PROVIDER: Final = "ollama"
+LLM_BASE_URL = "http://localhost:11434"  # for ollama; gemini has a public address
+LLM_TEMPERATURE = 0.0
+LLM_MAX_OUTPUT_TOKENS = 8192
+LLM_TIMEOUT = 300.0
+LLM_ATTEMPTS = 2
+LLM_RETRY_DELAY = 1.0
+LLM_MAX_INFLIGHT = 1
+
+# this machine; never part of a specification
+RUNS_DIR = "runs"
+IMAGE = None  # run fits as local processes
+HOME = "~/.ageml"  # holds mlflow.db and mlruns/
+TRACK = None  # yes if MLflow is installed
+MLFLOW_URI = None  # MLFLOW_TRACKING_URI if set, otherwise the store in HOME
+MLFLOW_EXPERIMENT = None  # the name in the specification, otherwise the name of the data file

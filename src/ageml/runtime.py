@@ -6,6 +6,7 @@ from collections import deque
 from collections.abc import Callable, Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
+from pathlib import Path
 from threading import Event as Flag
 from typing import Any, Literal
 
@@ -32,7 +33,7 @@ from ageml.llm import Broker, Journal
 from ageml.registry import METRICS
 from ageml.reports import Request, fold_status
 from ageml.search import Key, Proposal, Search, identify
-from ageml.specification import Seeds
+from ageml.settings import Seeds
 from ageml.store import AttemptState, RunState, RunStore
 from ageml.verification import VerificationReport, verify
 from ageml.worker import Job
@@ -59,8 +60,12 @@ class Event:
     """Something already committed; observers can neither prevent nor alter it."""
 
     kind: EventKind
-    run_id: str
+    directory: Path
     subject: str = ""
+
+    @property
+    def run_id(self) -> str:
+        return self.directory.name
 
 
 type Observer = Callable[[Event], None]
@@ -286,7 +291,7 @@ class Coordinator:
 
     @property
     def _stopping(self) -> bool:
-        limit = self.request.budget.run_seconds
+        limit = self.request.budget.max_time
         return self.cancel.is_set() or (limit is not None and self.elapsed >= limit)
 
     def _accept(self, generation: Generation) -> None:
@@ -351,8 +356,8 @@ class Coordinator:
             labels=self.target.iloc[train],
             features=self.features.iloc[list(fold.validation)],
         )
-        seconds = self.request.execution.fit_seconds
-        if (limit := self.request.budget.run_seconds) is not None:
+        seconds = self.request.execution.max_fit_time
+        if (limit := self.request.budget.max_time) is not None:
             seconds = min(seconds, max(limit - self.elapsed, 0))
         future = pool.submit(self.backend.execute, workspace, seconds, self.cancel)
         self.active[future] = (attempt_id, task)
@@ -417,7 +422,7 @@ class Coordinator:
 
     def _failed_state(self, failure: Failure) -> AttemptState:
         # Running out of the run's own time says nothing about the configuration.
-        limit = self.request.budget.run_seconds
+        limit = self.request.budget.max_time
         expired = failure.kind == "timeout" and limit is not None and self.elapsed >= limit
         return "cancelled" if failure.kind == "cancelled" or expired else "failed"
 
@@ -466,7 +471,7 @@ class Coordinator:
                 self.queue.extend(tasks)
 
     def _emit(self, kind: EventKind, subject: str = "") -> None:
-        notify(self.observer, Event(kind=kind, run_id=self.store.run_id, subject=subject))
+        notify(self.observer, Event(kind=kind, directory=self.store.directory, subject=subject))
 
 
 def notify(observer: Observer | None, event: Event) -> None:

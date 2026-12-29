@@ -7,6 +7,7 @@ from importlib.metadata import version
 from pathlib import Path
 from threading import Event as Flag
 from typing import cast
+from uuid import uuid4
 
 import pandas as pd
 
@@ -30,7 +31,7 @@ from ageml.judgments import assess, resolve
 from ageml.llm import LLM, Broker, Journal
 from ageml.planning import PlanningReport, enumerate_plans, profile
 from ageml.registry import METRICS, require_metric
-from ageml.reports import Request, RunReport, read_run
+from ageml.reports import FILE_REPEATS, RepeatReport, Request, RunReport, read_run
 from ageml.revisions import (
     FILE_BASE,
     FILE_PLAN,
@@ -54,20 +55,31 @@ from ageml.runtime import (
     notify,
 )
 from ageml.search import Proposal, Search
-from ageml.specification import Specification, SpecificationError, data_defects, preflight
+from ageml.specification import (
+    Issue,
+    Specification,
+    SpecificationError,
+    data_defects,
+    preflight,
+)
 from ageml.store import RunStore
+from ageml.worker import write_frame
 
 __all__ = [
+    "RepeatReport",
     "RevisionPreview",
     "RunReport",
     "export_pipeline",
     "export_run",
     "finalize",
+    "load_repeats",
     "load_run",
     "plan",
     "preview_revision",
     "read_csv",
+    "repeat",
     "resume",
+    "resume_repeats",
     "revise",
     "run",
     "run_plan",
@@ -129,6 +141,9 @@ def run(
     finalize: bool = True,
 ) -> RunReport:
     """Plan, search within budget and, unless told otherwise, finalize the winner."""
+    if specification.seeds.repeats > 1:
+        message = "a run is a single repeat; use ageml.api.repeat"
+        raise SpecificationError([Issue(path="seeds.repeats", message=message)])
     preflight(specification, data)
     request = Request(
         task=specification.task,
@@ -152,6 +167,119 @@ def run(
     for exchange in journal.exchanges:
         store.add_exchange(exchange)
     return _execute(store, backend, observer, cancel, finalize, broker)
+
+
+def repeat(
+    data: pd.DataFrame,
+    specification: Specification,
+    *,
+    runs_dir: Path,
+    backend: Backend | None = None,
+    broker: Broker | None = None,
+    observer: Observer | None = None,
+    cancel: Flag | None = None,
+    finalize: bool = True,
+) -> RepeatReport:
+    """Run the experiment `seeds.repeats` times, one after another, each with its own seeds.
+
+    Budgets apply to each repeat. The first keeps the specified seeds.
+    """
+    preflight(specification, data)
+    directory = Path(runs_dir).resolve() / f"repeats-{uuid4().hex}"
+    directory.mkdir(parents=True)
+    (directory / FILE_REPEATS).write_text(specification.model_dump_json(indent=2), encoding="utf-8")
+    return _repeat(directory, data, backend, broker, observer, cancel, finalize)
+
+
+def resume_repeats(
+    directory: Path,
+    *,
+    backend: Backend | None = None,
+    broker: Broker | None = None,
+    observer: Observer | None = None,
+    cancel: Flag | None = None,
+    finalize: bool = True,
+) -> RepeatReport:
+    """Continue the repeats that are unfinished and start those that are missing."""
+    runs = load_repeats(directory).runs
+    if not runs:
+        raise ValueError(f"no repeat in {directory} has started; run the specification again")
+    data = _retained_data(RunStore.open(runs[0].directory))
+    return _repeat(Path(directory).resolve(), data, backend, broker, observer, cancel, finalize)
+
+
+def load_repeats(directory: Path) -> RepeatReport:
+    """Recover repeated runs from their common directory."""
+    folder = Path(directory).resolve()
+    expected = _repeated(folder).seeds.repeats
+    # A run killed while it was being created holds no request, and is simply started again.
+    stores = [RunStore.open(file.parent) for file in folder.glob("*/state.sqlite")]
+    runs = [read_run(s.directory) for s in stores if s.find("request", Request) is not None]
+    runs.sort(key=lambda report: report.request.evaluation.split_seed)
+    return RepeatReport(directory=folder, expected=expected, runs=tuple(runs))
+
+
+def _repeated(directory: Path) -> Specification:
+    file = directory / FILE_REPEATS
+    if not file.is_file():
+        raise ValueError(f"{directory} does not hold repeated runs")
+    return Specification.model_validate_json(file.read_text(encoding="utf-8"))
+
+
+def _repeat(
+    directory: Path,
+    data: pd.DataFrame,
+    backend: Backend | None,
+    broker: Broker | None,
+    observer: Observer | None,
+    cancel: Flag | None,
+    finalize: bool,
+) -> RepeatReport:
+    specification, cancel = _repeated(directory), cancel or Flag()
+    started = {r.request.evaluation.split_seed: r.directory for r in load_repeats(directory).runs}
+    for index in range(specification.seeds.repeats):
+        if cancel.is_set():
+            break
+        single = _reseeded(specification, index)
+        existing = started.get(single.evaluation.split_seed)
+        if existing is not None:
+            resume(
+                existing,
+                backend=backend,
+                broker=broker,
+                observer=observer,
+                cancel=cancel,
+                finalize=finalize,
+            )
+        else:
+            run(
+                data,
+                single,
+                runs_dir=directory,
+                backend=backend,
+                broker=broker,
+                observer=observer,
+                cancel=cancel,
+                finalize=finalize,
+            )
+    return load_repeats(directory)
+
+
+def _reseeded(specification: Specification, index: int) -> Specification:
+    """Shift every seed, far enough that repeats share no estimator seed."""
+    seeds, evaluation = specification.seeds, specification.evaluation
+    shift = index * (max(seeds.estimator) + 1)
+    changed = {
+        "planning": seeds.planning + index,
+        "search": seeds.search + index,
+        "estimator": tuple(seed + shift for seed in seeds.estimator),
+        "final": None if seeds.final is None else seeds.final + shift,
+        "repeats": 1,
+    }
+    split = evaluation.model_copy(update={"split_seed": evaluation.split_seed + index})
+    return specification.model_copy(
+        update={"seeds": seeds.model_copy(update=changed), "evaluation": split}
+    )
 
 
 def run_plan(
@@ -365,7 +493,7 @@ def _create(
     split = partition(data, request.columns, request.task, request.evaluation)
     dataset = snapshot(data, request.columns)
     buffer = io.BytesIO()
-    data.reset_index(drop=True).to_pickle(buffer)
+    write_frame(data.reset_index(drop=True), buffer)
     records = {
         "request": request,
         "dataset": dataset,
@@ -421,7 +549,7 @@ def _execute(
     cancel = cancel or Flag()
 
     def emit(kind: str) -> None:
-        notify(observer, Event(kind=cast(EventKind, kind), run_id=store.run_id))
+        notify(observer, Event(kind=cast(EventKind, kind), directory=store.directory))
 
     with store.exclusive():
         abandon_running(store)

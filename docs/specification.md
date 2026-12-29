@@ -7,14 +7,43 @@ packaged examples in `src/ageml/resources/examples` are validated by the test su
 | Field | Meaning |
 |---|---|
 | `version` | The integer 1 |
+| `name` | Optional; groups the runs of one study in MLflow. `ageml run` uses the data file's name |
 | `task` | `classification` or `regression` |
 | `columns` | Column roles; every data column must be declared |
 | `evaluation` | `metric`, `split_seed`, `test_fraction`, `folds`, `validation_fraction` |
-| `budget` | `trials`, `fits`, `run_seconds`, `plans`, `planning_seconds` |
-| `execution` | `workers`, `threads`, `fit_seconds`, `max_attempts` |
-| `seeds` | `planning` selects which plans are proposed, and in which order; `estimator` lists the seeds every configuration is evaluated under |
+| `budget` | `trials`, `fits`, `max_time`, `plans`, `max_planning_time` |
+| `execution` | `workers`, `threads`, `max_fit_time`, `max_attempts` |
+| `seeds` | `planning` selects which plans are proposed, and in which order; `estimator` lists the seeds every configuration is evaluated under; `repeats` repeats [everything](#repeating-an-experiment) |
+| `search`, `generation`, `llm` | [How values are chosen](#search) and [who writes the source](#language-models) |
 | `constraints` | Rules every plan must satisfy, or should if `soft` |
 | `pipeline` | Ordered stages; the last one selects the estimator |
+
+## Settings
+
+Every value in `evaluation`, `budget`, `seeds`, `search`, `execution`, `generation` and `llm` can
+be replaced without editing the file. One path gives all its names:
+
+| Specification | Option | Environment variable |
+|---|---|---|
+| `llm.model` | `--llm-model` | `AGEML_LLM_MODEL` |
+| `budget.max_time` | `--budget-max-time` | `AGEML_BUDGET_MAX_TIME` |
+
+The first of these that gives a value wins: an option, an environment variable, `.env` in the
+current folder, the specification, and the default in `src/ageml/defaults.py`. The run records
+the values it used. `ageml settings [FILE]` lists every setting, its value and its source, and
+[`.env.example`](../.env.example) lists every variable.
+
+~~~bash
+ageml run spec.yaml --data houses.csv --llm-model qwen3.8:27b-q4_K_M \
+  --llm-base-url http://gpu:11434 --budget-max-time 1h30m --seeds-estimator 0,1,2
+~~~
+
+Write lists with commas and `none` to clear an optional value. Durations are numbers of seconds
+or use units: `500ms`, `90s`, `30m`, `1h30m`, `2d`. A few settings belong to the machine and
+are never in a specification: `--runs-dir`, `--image`, `--home`, `--track`, `--mlflow-uri` and
+`--mlflow-experiment`. In Python, pass `load_specification(file, {"budget.trials": 50})`; the
+library itself reads no `AGEML_` variable. `resume`, `finalize` and `revise` keep the settings
+their run was started with, apart from those of the machine.
 
 ## Columns
 
@@ -121,7 +150,7 @@ Soft rules order plans, those meeting all of them first, and never exclude one.
 
 ## Planning
 
-At most `budget.plans` plans are proposed within `budget.planning_seconds`. The report says
+At most `budget.plans` plans are proposed within `budget.max_planning_time`. The report says
 whether the space is `complete`, `bounded` by the plan limit, `truncated` by the deadline or
 `unsatisfiable`, naming the conflicting rules. `seeds.planning` reproduces the proposal
 order; the sample is not claimed to be uniform.
@@ -132,21 +161,23 @@ order; the sample is not claimed to be uniform.
 llm:
   provider: ollama            # or gemini
   model: gemma4:31b
-  base_url: http://localhost:11434   # required for ollama
+  base_url: http://localhost:11434   # the default for ollama
   # api_key_env: GEMINI_API_KEY      # names a variable; keys are never written here
 generation: {source: llm, repairs: 2}
 budget: {llm_requests: 50}    # judgments, generation, repairs and retries together
 ~~~
 
-With `generation.source: llm` a model writes one factory per plan. It must pass the same
-verification as the reviewed template; otherwise it is returned with its diagnostics up to
+With `generation.source: llm` a model completes one factory per plan. The template writes the
+imports, the function and the pipeline's structure; the model gives only the expression that
+constructs each step, which is reprinted in one style. The result must pass the same
+verification as the template's own source; otherwise it is returned with its diagnostics up to
 `repairs` times, and a plan without admitted source is skipped. Requests describe the plan
 only, without parameter values, column names or data. Such source runs only in a container:
 pass `--image`, or `backend=ContainerBackend(image)`.
 
 `max_inflight` (default 1) bounds simultaneous requests while fits continue. Pass one
 `Broker` to several runs to share that limit; separate processes do not share it.
-`temperature`, `seed`, `max_output_tokens`, `timeout_seconds` and `max_attempts` are optional.
+`temperature`, `seed`, `max_output_tokens`, `timeout` and `max_attempts` are optional.
 A seed is only forwarded: providers do not guarantee the same answer twice.
 
 ## Evaluation
@@ -200,7 +231,7 @@ proposals.
 A configuration under one estimator seed is a trial. A configuration is admitted only if
 its complete seed group fits the remaining `trials` and `fits`, and it has an aggregate
 score only when every seed succeeded. Retries consume `fits`, and one fit is always reserved for the
-final refit. `run_seconds` bounds the search, not finalization.
+final refit. `max_time` bounds the search, not finalization.
 
 Each fit runs in a fresh process that receives training rows, their labels and unlabeled
 rows to predict. Failures are classified as `invalid-configuration`, `code-defect`,
@@ -209,6 +240,19 @@ only the last is retried, up to `max_attempts`.
 
 `ageml resume RUN_DIRECTORY` continues an interrupted run in the same environment without
 repeating committed work.
+
+## Repeating an experiment
+
+`seeds.estimator: [0, 1, 2]` scores every configuration under three estimator seeds, on the same
+splits. `seeds.repeats: 5`, or `--seeds-repeats 5`, instead repeats the whole experiment: each
+repeat adds to the split, planning, search and estimator seeds, so it holds out other test rows
+and may choose another winner. The first repeat uses the seeds as written, and budgets apply to
+each repeat.
+
+The runs share a folder, `runs/repeats-ID`. The summary gives the mean and sample standard
+deviation of validation and test scores, and how many repeats they cover. `ageml resume` on that
+folder finishes incomplete repeats. Test rows of different repeats overlap, so the deviation
+describes variability between experiments; it is not a confidence interval.
 
 ## Revisions
 

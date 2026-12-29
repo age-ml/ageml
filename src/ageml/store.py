@@ -16,7 +16,7 @@ from ageml.llm import Exchange
 from ageml.resources import FILE_STATE_SCHEMA
 from ageml.search import Proposal
 
-DATABASE_VERSION = 5
+DATABASE_VERSION = 6
 
 type RunState = Literal["running", "complete", "interrupted", "budget-exhausted"]
 type AttemptState = Literal["running", "succeeded", "failed", "cancelled", "abandoned"]

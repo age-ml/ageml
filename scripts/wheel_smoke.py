@@ -61,9 +61,7 @@ def probe(
     script = working / "wheel_probe.py"
     shutil.copyfile(root / "scripts" / "wheel_probe.py", script)
     identity = [project["name"], project["version"], module]
-    # MLflow's lightweight client only has a file store to offer without a server.
-    quiet = {"MLFLOW_ALLOW_FILE_STORE": "true", "MLFLOW_DISABLE_TELEMETRY": "true"}
-    run([str(python), "-I", str(script), *identity, extra], working, env | quiet)
+    run([str(python), "-I", str(script), *identity, extra], working, env)
     return environment, working
 
 

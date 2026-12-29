@@ -8,7 +8,7 @@ import pickle
 import sys
 from importlib import import_module
 from pathlib import Path
-from typing import Any, Literal
+from typing import IO, Any, Literal
 
 import numpy as np
 import pandas as pd
@@ -47,9 +47,28 @@ class Job(Record):
         (workspace / "job.json").write_text(self.canonical_payload(), encoding="utf-8")
         for name, content in (("train", train), ("labels", labels), ("features", features)):
             if content is not None:
-                content.to_pickle(workspace / f"{name}.pkl")
+                with (workspace / f"{name}.pkl").open("wb") as stream:
+                    write_frame(content, stream)
         if model is not None:
             (workspace / FILE_MODEL).write_bytes(model)
+
+
+def write_frame(content: "pd.DataFrame | pd.Series[Any]", stream: IO[bytes]) -> None:
+    """Pickle rows so that they load without pyarrow, which pandas uses for text if it can.
+
+    MLflow installs pyarrow next to the coordinator, while a worker's image has none.
+    """
+
+    def plain(dtype: Any) -> Any:
+        arrow = isinstance(dtype, pd.StringDtype) and dtype.storage == "pyarrow"
+        return pd.StringDtype("python", na_value=dtype.na_value) if arrow else dtype
+
+    if isinstance(content, pd.DataFrame):
+        content = content.astype({name: plain(dtype) for name, dtype in content.dtypes.items()})
+        content.columns = content.columns.astype(plain(content.columns.dtype))
+    else:
+        content = content.astype(plain(content.dtype))
+    pickle.dump(content, stream)
 
 
 def build(source: str, context: BuildContext) -> Estimator:

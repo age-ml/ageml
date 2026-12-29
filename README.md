@@ -15,6 +15,15 @@ ageml export runs/RUN_ID edit/
 ageml revise runs/RUN_ID --edit edit/ --image localhost/ageml-worker
 ~~~
 
+Change anything without editing the file, through an option, an environment variable or `.env`
+(start from [`.env.example`](.env.example)); `ageml settings` shows what is in effect:
+
+~~~bash
+ageml run specification.yaml --data data.csv --budget-max-time 30m --seeds-repeats 5
+AGEML_LLM_MODEL=gemma4:31b AGEML_LLM_BASE_URL=http://gpu:11434 ageml run specification.yaml \
+  --data data.csv --generation-source llm --image localhost/ageml-worker
+~~~
+
 ~~~python
 from pathlib import Path
 
@@ -30,7 +39,8 @@ assert load_run(result.directory) == result
 See the [specification reference](docs/specification.md), the [API reference](docs/api.md), the
 packaged [examples](src/ageml/resources/examples) and, for users of version 5, the
 [migration guide](docs/migration.md). Extras: `age-ml[tpe]` for adaptive search and
-`age-ml[mlflow]` for tracking.
+`age-ml[mlflow]` for tracking, which
+then keeps runs in `~/.ageml` unless told otherwise.
 
 ## Develop
 

@@ -34,6 +34,7 @@ from ageml.domain import (
 )
 from ageml.llm import LLM
 from ageml.registry import COMPONENTS, METRICS, canonical_value, component, supports
+from ageml.settings import Budget, Execution, GenerationPolicy, SearchPolicy, Seeds
 
 
 class Issue(Record):
@@ -98,53 +99,6 @@ class Stage(Step):
     """An outer stage, which may route column kinds instead of naming candidates."""
 
     routes: tuple[Route, ...] = ()
-
-
-class Budget(Record):
-    """Bounds on work; a trial is one configuration under one estimator seed."""
-
-    trials: int = Field(default=20, ge=1)
-    fits: int | None = Field(default=None, ge=1)
-    run_seconds: float | None = Field(default=None, gt=0)
-    plans: int = Field(default=10, ge=1)
-    planning_seconds: float = Field(default=10.0, gt=0)
-    llm_requests: int = Field(default=50, ge=1)  # retries and repairs included
-
-
-class Seeds(Record):
-    planning: int = 0
-    search: int = 0
-    estimator: tuple[Annotated[int, Field(ge=0)], ...] = Field(default=(0,), min_length=1)
-    final: Annotated[int, Field(ge=0)] | None = None  # defaults to the first estimator seed
-
-    @model_validator(mode="after")
-    def _distinct(self) -> "Seeds":
-        if len(set(self.estimator)) < len(self.estimator):
-            raise ValueError("estimator seeds must be distinct")
-        return self
-
-
-class Execution(Record):
-    """Local resources. Only infrastructure failures are retried."""
-
-    workers: int = Field(default=1, ge=1)
-    threads: int = Field(default=1, ge=1)
-    fit_seconds: float = Field(default=300.0, gt=0)
-    max_attempts: int = Field(default=2, ge=1)
-
-
-class SearchPolicy(Record):
-    """How values are chosen. TPE learns only between batches, so its choices are repeatable."""
-
-    strategy: Literal["grid", "random", "tpe"] = "grid"
-    batch: int = Field(default=4, ge=1)  # configurations per TPE batch
-
-
-class GenerationPolicy(Record):
-    """Who writes the factories. LLM source runs only in an isolating backend."""
-
-    source: Literal["template", "llm"] = "template"
-    repairs: int = Field(default=2, ge=0)
 
 
 class Atom(Record):
@@ -214,6 +168,7 @@ class Rule(Record):
 
 class Specification(Record):
     version: Literal[1]
+    name: str | None = Field(default=None, min_length=1)  # groups the runs of one study
     task: Task
     columns: ColumnRoles
     evaluation: EvaluationPlan
@@ -227,8 +182,13 @@ class Specification(Record):
     constraints: tuple[Rule, ...] = ()
 
 
-def load_specification(source: str | Path) -> Specification:
-    """Load YAML text, or a file given as a Path, reporting every located defect."""
+def load_specification(
+    source: str | Path, overrides: Mapping[str, object] = MappingProxyType({})
+) -> Specification:
+    """Load YAML text, or a file given as a Path, reporting every located defect.
+
+    `overrides` replaces settings by path, such as `{"budget.trials": 50}`.
+    """
     text = source.read_text(encoding="utf-8") if isinstance(source, Path) else source
     try:
         document = YAML(typ="safe", pure=True).load(text)
@@ -239,7 +199,7 @@ def load_specification(source: str | Path) -> Specification:
     except YAMLError as error:
         raise SpecificationError([Issue(path="document", message=str(error))]) from None
     try:
-        spec = Specification.model_validate(_tuples(document))
+        spec = Specification.model_validate(_overridden(_tuples(document), overrides))
     except ValidationError as error:
         issues = [
             Issue(path=_path(detail["loc"]), message=detail["msg"]) for detail in error.errors()
@@ -248,6 +208,16 @@ def load_specification(source: str | Path) -> Specification:
     if issues := list(_defects(spec)):
         raise SpecificationError(issues)
     return spec
+
+
+def _overridden(document: Any, overrides: Mapping[str, object]) -> Any:
+    if not isinstance(document, dict):
+        return document  # validation reports it
+    for path, value in overrides.items():
+        section, name = path.split(".")
+        if isinstance(settings := document.get(section, {}) or {}, dict):
+            document[section] = {**settings, name: value}
+    return document
 
 
 def _located(error: MarkedYAMLError, message: str) -> Issue:
@@ -277,7 +247,7 @@ def _path(location: tuple[int | str, ...]) -> str:
 def _defects(spec: Specification) -> Iterator[Issue]:
     yield from _column_defects(spec.columns)
     if spec.generation.source == "llm" and spec.llm is None:
-        yield Issue(path="llm", message="generation by an LLM needs provider settings")
+        yield Issue(path="llm", message="generation by an LLM needs llm.model")
     metric = METRICS.get(spec.evaluation.metric)
     if metric is None:
         yield Issue(path="evaluation.metric", message=f"unknown metric; use one of {[*METRICS]}")

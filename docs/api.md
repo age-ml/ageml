@@ -23,16 +23,20 @@ report = api.run(data, spec, runs_dir=Path("runs"))
 | `read_csv(path, specification)` | Read a CSV file, keeping declared categories as text | `--data` |
 | `plan(data, specification)` | List admissible plans without running anything | `ageml plan` |
 | `run(data, specification, runs_dir=)` | Plan, search and finalize | `ageml run` |
+| `repeat(data, specification, runs_dir=)` | Run it `seeds.repeats` times with different seeds | `ageml run --seeds-repeats` |
 | `run_plan(data, columns=, plan=, evaluation=, runs_dir=)` | Evaluate one explicit configuration, without a specification | |
 | `resume(directory)` | Continue an interrupted run in the same environment | `ageml resume` |
+| `resume_repeats(directory)` | Finish repeats that are incomplete or missing | `ageml resume` |
 | `finalize(directory)` | Refit and test the winner of a finished search, once | `ageml finalize` |
 | `load_run(directory)` | Recover the report of any run | |
+| `load_repeats(directory)` | Recover the reports of repeated runs | |
 | `export_run(directory, file)` | Write that report as JSON | |
 | `export_pipeline(directory, destination, plan)` | Write a pipeline's source and plan for editing | `ageml export` |
 | `preview_revision(directory, edit=, metric=)` | Show what a revision keeps and repeats | `ageml revise --preview` |
 | `revise(directory, edit=, metric=)` | Derive a run from an edit or another metric | `ageml revise` |
 
-`ageml validate` checks a specification and `ageml schema` prints its JSON Schema.
+`ageml validate` checks a specification, `ageml schema` prints its JSON Schema and
+`ageml settings` shows [what is in effect](specification.md#settings).
 
 Operations that execute work share these options:
 
@@ -63,11 +67,14 @@ evidence, used for selection and therefore optimistic. `final_evaluation.result`
 independent estimate; its `score_role` is `test`, or `post-hoc-test` if a revision could have
 seen that test before.
 
+A `RepeatReport` holds the `runs` of repeated experiments, how many were `expected`, and
+`summaries` with the `scores`, `mean` and `deviation` of each kind of score.
+
 ## Repeating results
 
 The seeds in the specification fix plan order, search and estimators, and
 `evaluation.split_seed` fixes the partitions. The same specification, data and package versions
-repeat the same scores, except where a language model answers or `run_seconds` stops the
+repeat the same scores, except where a language model answers or `max_time` stops the
 search. Each configuration can be evaluated under several estimator seeds:
 
 ~~~yaml
@@ -78,25 +85,43 @@ evaluation: {metric: rmse, split_seed: 7, folds: 5}
 ## MLflow
 
 `age-ml[mlflow]` adds an optional view of runs in MLflow. AGE-ML never reads it back, so its
-loss or failure cannot change a result.
+loss or failure cannot change a result. Where it is installed, `ageml run`, `resume`, `finalize`
+and `revise` use it unless given `--track no`.
+
+| Setting | Meaning |
+|---|---|
+| `--home`, `AGEML_HOME` | Folder of the local store, `~/.ageml` by default: `mlflow.db` and `mlruns/` |
+| `--mlflow-uri`, `AGEML_MLFLOW_URI` | A tracking server instead; `MLFLOW_TRACKING_URI` also works |
+| `--mlflow-experiment`, `AGEML_MLFLOW_EXPERIMENT` | Experiment; otherwise the specification's `name`, or the data file's |
+| `--track`, `AGEML_TRACK` | `yes` requires MLflow, `no` turns it off |
+
+~~~bash
+mlflow ui --backend-store-uri sqlite:///$HOME/.ageml/mlflow.db   # look at the local store
+ageml track runs/RUN_ID --mlflow-uri http://localhost:5000       # send a run again, or elsewhere
+~~~
 
 ~~~python
-from ageml.tracking import MlflowObserver
+from ageml.tracking import MlflowObserver, local_store
 
-observer = MlflowObserver(Path("runs"), uri="http://localhost:5000", experiment="houses")
+observer = MlflowObserver(uri=local_store(Path("~/.ageml")), experiment="houses")
 api.run(data, spec, runs_dir=Path("runs"), observer=observer)
 ~~~
 
-~~~bash
-ageml track runs/RUN_ID --uri http://localhost:5000 --experiment houses
-~~~
+What appears there:
 
-`ageml track`, or `ageml.tracking.log_run`, sends or refreshes a run at any time. Each run gets
-one MLflow run, with a child per configuration holding its parameters, validation score, status
-and `pipeline.py`. Data, labels, predictions and local paths are not sent.
+- **Experiment**: one study, such as `houses`.
+- **Run**: `random search · seed 0 · f0b5892d`. Its description names the best configuration, its
+  pipeline and the scores; `specification.json` is what was run. Repeats share the tag
+  `ageml.repeats`.
+- **Child run**: `03 random_forest_classifier · 0fdac548`, a configuration in the order it was
+  tried. Each step is a parameter whose value is its component (`scaler = robust_scaler@1`, or
+  `none`), so runs can be filtered and compared by component; hyperparameters follow as
+  `model.max_depth`. The description outlines the pipeline, `pipeline.py` is its source, and the
+  tag `ageml.winner` marks the best one.
 
-- The extra installs MLflow's lightweight client, for a tracking server. A local `sqlite:///`
-  address needs the full `mlflow` package.
+Data, labels, predictions and local paths are not sent. Column names and declared settings are,
+as part of the specification; an API key never is, only the name of its variable.
+
 - With an unreachable server, MLflow retries for minutes before the observer gives up, once per
   run. Lower `MLFLOW_HTTP_REQUEST_MAX_RETRIES` to wait less.
-- MLflow collects its own usage telemetry unless `MLFLOW_DISABLE_TELEMETRY=true`.
+- AGE-ML turns MLflow's own usage telemetry off unless `MLFLOW_DISABLE_TELEMETRY` is already set.

@@ -185,7 +185,7 @@ def enumerate_plans(
     spec: Specification, facts: DataProfile, *, clock: Callable[[], float] = time.monotonic
 ) -> PlanningReport:
     """Propose admissible plans, those meeting every soft rule first, within the budget."""
-    deadline = clock() + spec.budget.planning_seconds
+    deadline = clock() + spec.budget.max_planning_time
     rng = random.Random(spec.seeds.planning)
     plans: list[PlannedPipeline] = []
     conflicts: tuple[str, ...] = ()

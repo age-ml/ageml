@@ -24,7 +24,7 @@ ageml run specification.yaml --data adult.csv
 | `model_provider`, `model_name`, `model_base_url`, `model_api_key_env` | `llm.provider`, `llm.model`, `llm.base_url`, `llm.api_key_env` |
 | `model_seed`, `model_temperature` | `llm.seed`, `llm.temperature` |
 | `run_seed` | `seeds.planning`, `seeds.search`, `seeds.estimator`, `seeds.final` |
-| `time_budget_seconds`, `budgets.time` | `budget.run_seconds` |
+| `time_budget_seconds`, `budgets.time` | `budget.max_time` |
 | `budgets.pipelines` | `budget.plans`; `budget.trials` also bounds configurations |
 | `budgets.workers` | `execution.workers` |
 | `budgets.generation_attempts` | `generation.repairs` and `budget.llm_requests` |

@@ -7,11 +7,31 @@ columns:
   target: target
   numeric: [number_1, number_2]
   categorical: [category_1]
+
+# Every constant of an experiment is below. Any of them can also be replaced without editing this
+# file: `trials` in `budget` is --budget-trials or AGEML_BUDGET_TRIALS, and so on.
 evaluation:
   metric: rmse
-  folds: 5
-search: {strategy: random}
-budget: {trials: 40, plans: 20}
+  test_fraction: 0.2 # held out until the winner is chosen
+  folds: 5 # cross-validation on the rest; 1 means a single validation split
+  split_seed: 0
+search: {strategy: random} # or grid, tpe
+budget:
+  trials: 40 # configurations, times estimator seeds
+  plans: 20 # pipeline structures sampled from those the constraints allow
+  max_time: null # of the search, such as 90s, 30m or 1h30m
+  max_planning_time: 10s
+seeds:
+  planning: 0
+  search: 0
+  estimator: [0] # every configuration is scored under each of these
+  repeats: 1 # repeats the whole experiment, splits included, with other seeds
+execution:
+  workers: 1 # fits at the same time
+  threads: 1 # per fit
+  max_fit_time: 5m
+generation: {source: template} # or llm, with `llm: {model: ...}`
+
 pipeline:
   - id: preprocessing
     routes:
