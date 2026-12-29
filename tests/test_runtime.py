@@ -8,6 +8,7 @@ import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
+from itertools import count
 from pathlib import Path
 
 import numpy as np
@@ -205,9 +206,11 @@ def test_cancellation_prevents_late_starts_and_resume_finishes(
 
 
 def test_elapsed_deadline_interrupts_without_failing_trials(
-    numeric_frame: pd.DataFrame, tmp_path: Path
+    numeric_frame: pd.DataFrame, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    spec = make_specification({"alpha": ALPHAS}, budget={"max_time": 0.000001})
+    # Every look at this clock takes a second; the real one of Windows advances in coarse steps.
+    monkeypatch.setattr("ageml.runtime.time.monotonic", count().__next__)
+    spec = make_specification({"alpha": ALPHAS}, budget={"max_time": 0.5})
     backend = FakeBackend()
     report = run(numeric_frame, spec, runs_dir=tmp_path, backend=backend)
     assert (report.state, backend.calls) == ("budget-exhausted", 0)
