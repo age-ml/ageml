@@ -8,11 +8,13 @@ import importlib.resources
 import importlib.util
 import json
 import sys
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 
-def run_pipeline() -> None:
-    """Execute and recover one offline pipeline in the current directory."""
+def run_pipeline(extra: str) -> None:
+    """Run and recover one offline pipeline here, using the installed extra or missing them all."""
     pandas = importlib.import_module("pandas")
     api = importlib.import_module("ageml.api")
     specification = importlib.import_module("ageml.specification")
@@ -27,7 +29,31 @@ def run_pipeline() -> None:
     )
     specs = {f.name: specification.load_specification(f) for f in examples.glob("*.yaml")}
     spec = specs["mixed-classification.yaml"]
+    adaptive = spec.model_copy(update={"search": specification.SearchPolicy(strategy="tpe")})
+    tracking = importlib.import_module("ageml.tracking")
+    uri = Path("tracked").resolve().as_uri()
+    uses: dict[str, Callable[[], Any]] = {
+        "tpe": lambda: api.run(frame, adaptive, runs_dir=Path("adaptive")),
+        "mlflow": lambda: tracking.MlflowObserver(Path("runs"), uri=uri),
+    }
+    for name, use in uses.items():
+        if name == extra:
+            continue
+        try:
+            use()
+        except ValueError as error:
+            if f"age-ml[{name}]" not in str(error):
+                raise
+        else:
+            raise RuntimeError(
+                f"The {name} extra is not needed, or it leaked into this environment"
+            )
+    if extra == "tpe" and uses["tpe"]().best is None:
+        raise RuntimeError("The tpe extra could not search")
+
     result = api.run(frame, spec, runs_dir=Path("runs"))
+    if extra == "mlflow" and not tracking.log_run(result, uri=uri):
+        raise RuntimeError("The mlflow extra could not track a run")
     if api.load_run(result.directory) != result or result.final_evaluation is None:
         raise RuntimeError("The installed wheel could not run and recover a pipeline")
     print(f"Pipeline ran from the installed wheel: {result.best.score:.2f}")
@@ -35,7 +61,7 @@ def run_pipeline() -> None:
 
 def main() -> int:
     """Verify installed identity, type marker, resource data and environment isolation."""
-    distribution, expected_version, module_name = sys.argv[1:]
+    distribution, expected_version, module_name, extra = sys.argv[1:]
     package = importlib.import_module(module_name)
     actual_version = importlib.metadata.version(distribution)
     if actual_version != expected_version or package.__version__ != expected_version:
@@ -61,9 +87,10 @@ def main() -> int:
             raise RuntimeError(
                 f"Development dependency leaked into wheel environment: {development_module}"
             )
-    run_pipeline()
+    run_pipeline(extra)
     print(
         f"Verified installed package, typing marker and resources: {distribution} {actual_version}"
+        f", extra: {extra or 'none'}"
     )
     return 0
 

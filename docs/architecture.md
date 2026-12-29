@@ -34,7 +34,7 @@ dependent work. Independent testing follows a frozen winner and exact refitted m
 
 Create these modules as their first behavior arrives. Current modules:
 domain, factory (the data-free source contract), registry, specification, rules, planning,
-compilation, verification, llm, generation, judgments, search, evaluation, worker, backends, store, runtime, revisions, finalization, reports and api.
+compilation, verification, llm, generation, judgments, search, evaluation, worker, backends, store, runtime, revisions, finalization, reports, api and tracking.
 `import ageml` stays free of scientific dependencies; users import `ageml.api`.
 
 Each run owns one directory: `state.sqlite` holds the authoritative records and
@@ -43,6 +43,9 @@ Each run owns one directory: `state.sqlite` holds the authoritative records and
 The coordinator owns local SQLite state and immutable artifact references. Tracking
 is an observer. The benchmark repository consumes distributions through the public
 API and owns campaigns, datasets, baselines and paper-specific analyses.
+
+`tracking` projects finished evidence to MLflow. It depends on the reports, nothing depends on
+it, and it keeps no state of its own: tags on the MLflow side say what was already sent.
 
 ## Source verification
 

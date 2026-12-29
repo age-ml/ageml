@@ -8,7 +8,9 @@ import subprocess
 import sys
 import tempfile
 import tomllib
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 
 
 def run(command: list[str], cwd: Path, env: dict[str, str]) -> str:
@@ -20,6 +22,49 @@ def run(command: list[str], cwd: Path, env: dict[str, str]) -> str:
         print(result.stderr.strip(), file=sys.stderr)
     result.check_returncode()
     return result.stdout
+
+
+def probe(
+    root: Path,
+    temporary: Path,
+    wheel: Path,
+    project: dict[str, Any],
+    module: str,
+    extra: str,
+    env: dict[str, str],
+) -> tuple[Path, Path]:
+    """Install the wheel with at most one extra in its own environment and exercise it."""
+    environment = temporary / f"runtime-{extra}"
+    working = temporary / f"work-{extra}"
+    working.mkdir()
+    uv = str(shutil.which("uv"))
+    # The lock supplies the exact runtime dependencies without consulting an index.
+    run(
+        [
+            uv,
+            "sync",
+            "--offline",
+            "--locked",
+            "--python",
+            sys.executable,
+            "--no-default-groups",
+            "--no-install-project",
+            *(["--extra", extra] if extra else []),
+        ],
+        root,
+        env | {"UV_PROJECT_ENVIRONMENT": str(environment)},
+    )
+    executables = environment / ("Scripts" if os.name == "nt" else "bin")
+    python = executables / ("python.exe" if os.name == "nt" else "python")
+    install = [uv, "pip", "install", "--offline", "--no-deps", "--python", str(python), str(wheel)]
+    run(install, working, env)
+    script = working / "wheel_probe.py"
+    shutil.copyfile(root / "scripts" / "wheel_probe.py", script)
+    identity = [project["name"], project["version"], module]
+    # MLflow's lightweight client only has a file store to offer without a server.
+    quiet = {"MLFLOW_ALLOW_FILE_STORE": "true", "MLFLOW_DISABLE_TELEMETRY": "true"}
+    run([str(python), "-I", str(script), *identity, extra], working, env | quiet)
+    return environment, working
 
 
 def main() -> int:
@@ -61,9 +106,6 @@ def main() -> int:
                 "The wheel smoke-test temporary directory must be outside the checkout"
             )
         wheel_dir = temporary / "wheels"
-        environment = temporary / "runtime"
-        working = temporary / "work"
-        working.mkdir()
         run(
             [
                 uv,
@@ -81,40 +123,17 @@ def main() -> int:
         wheels = list(wheel_dir.glob("*.whl"))
         if len(wheels) != 1:
             raise RuntimeError(f"Expected exactly one wheel, found {len(wheels)}")
-        # The lock supplies the exact runtime dependencies without consulting an index.
-        run(
-            [
-                uv,
-                "sync",
-                "--offline",
-                "--locked",
-                "--python",
-                sys.executable,
-                "--no-default-groups",
-                "--no-install-project",
-            ],
-            root,
-            env | {"UV_PROJECT_ENVIRONMENT": str(environment)},
-        )
+        extras = ("", *project.get("optional-dependencies", {}))
+        with ThreadPoolExecutor() as pool:
+            environments = list(
+                pool.map(
+                    lambda extra: probe(root, temporary, wheels[0], project, module, extra, env),
+                    extras,
+                )
+            )
+        environment, working = environments[0]
         executables = environment / ("Scripts" if os.name == "nt" else "bin")
         python = executables / ("python.exe" if os.name == "nt" else "python")
-        run(
-            [
-                uv,
-                "pip",
-                "install",
-                "--offline",
-                "--no-deps",
-                "--python",
-                str(python),
-                str(wheels[0]),
-            ],
-            working,
-            env,
-        )
-        probe = working / "wheel_probe.py"
-        shutil.copyfile(root / "scripts" / "wheel_probe.py", probe)
-        run([str(python), "-I", str(probe), distribution, version, module], working, env)
         for arguments in (["--help"], ["--version"]):
             result = run([str(python), "-I", "-m", module, *arguments], working, env)
             if arguments == ["--version"] and version not in result:

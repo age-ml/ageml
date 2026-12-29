@@ -43,6 +43,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     revise.add_argument("--edit", type=Path, help="an exported folder, after editing")
     revise.add_argument("--metric", help="score the same predictions with another metric")
     revise.add_argument("--preview", action="store_true", help="only show the work, run nothing")
+    track = commands.add_parser("track", help="show a run in MLflow")
+    track.add_argument("directory", type=Path)
+    track.add_argument("--uri", required=True, help="MLflow tracking server")
+    track.add_argument("--experiment", default="age-ml")
     for command in (run, resume, revise):
         command.add_argument(
             "--search-only", action="store_true", help="leave the test partition untouched"
@@ -66,6 +70,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             api.export_pipeline(arguments.directory, arguments.destination, arguments.plan)
             print(f"exported: {arguments.destination}")
             return 0
+        if arguments.command == "track":
+            return _track(arguments.directory, arguments.uri, arguments.experiment)
         if arguments.command in ("resume", "finalize", "revise"):
             from ageml import api
 
@@ -115,6 +121,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(error, file=sys.stderr)
         return 2
     return _summarize(result)
+
+
+def _track(directory: Path, uri: str, experiment: str) -> int:
+    from ageml import api, tracking
+
+    report = api.load_run(directory)
+    try:
+        print(f"tracked: {tracking.log_run(report, uri=uri, experiment=experiment)}")
+    except Exception as error:  # MLflow and its stores raise many unrelated types
+        raise ValueError(f"MLflow at {uri} failed: {error}") from error
+    return 0
 
 
 def _backend(image: str | None, threads: int) -> "ContainerBackend | None":
