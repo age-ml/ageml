@@ -8,6 +8,8 @@ from typing import Any
 import numpy as np
 import pandas as pd
 import pytest
+from sklearn.base import clone
+from sklearn.metrics import r2_score
 from threadpoolctl import threadpool_limits
 
 from ageml.api import run
@@ -396,3 +398,22 @@ def test_resampling_without_its_library_is_refused_before_a_run(
     with pytest.raises(ValueError, match=r"age-ml\[imbalance\]"):
         run(table("classification"), load_specification(SELECTING), runs_dir=tmp_path)
     assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("name", ["svr@1", "mlp_regressor@1"])
+def test_regressors_sensitive_to_scale_cope_with_large_targets(name: str) -> None:
+    """Prices in the hundreds of thousands must not reduce them to guessing the mean."""
+    rows = np.random.default_rng(0).normal(size=(200, 3))
+    prices = 200_000 + rows @ [80_000.0, 30_000.0, 0.0]
+    model = construct(name, {}).fit(rows[:150], prices[:150])
+    assert r2_score(prices[150:], model.predict(rows[150:])) > 0.8
+    constant = construct(name, {}).fit(rows, np.full(200, 7.0))
+    assert constant.predict(rows) == pytest.approx(7, abs=0.5)
+    assert repr(clone(model)) == repr(model)
+
+
+def test_iterative_imputation_models_only_columns_with_gaps() -> None:
+    rows = np.random.default_rng(0).normal(size=(50, 4))
+    rows[0, 1] = np.nan
+    model = construct("iterative_imputer@1", {}).fit(rows)
+    assert {step.feat_idx for step in model[-1].imputation_sequence_} == {1}
