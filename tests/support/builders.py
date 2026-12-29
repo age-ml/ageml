@@ -14,7 +14,7 @@ from ageml.specification import Specification, load_specification
 
 
 def make_specification(
-    grid: dict[str, list[Any]] | None = None,
+    grid: dict[str, Any] | None = None,
     seeds: list[int] | None = None,
     use: str = "logistic_regression@1",
     **sections: Any,
