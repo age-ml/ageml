@@ -2,6 +2,7 @@
 
 import io
 import platform
+from collections.abc import Sequence
 from importlib.metadata import version
 from pathlib import Path
 from threading import Event as Flag
@@ -38,7 +39,7 @@ from ageml.runtime import (
     abandon_running,
     notify,
 )
-from ageml.search import Proposal, grid
+from ageml.search import Proposal, Search
 from ageml.specification import Specification, SpecificationError, data_defects, preflight
 from ageml.store import RunStore
 
@@ -117,6 +118,7 @@ def run(
         evaluation=specification.evaluation,
         budget=specification.budget,
         seeds=specification.seeds,
+        search=specification.search,
         execution=specification.execution,
         generation=specification.generation,
         llm=specification.llm,
@@ -127,7 +129,7 @@ def run(
     if not planning.plans:
         rules = ", ".join(planning.conflicting_rules) or "none"
         raise ValueError(f"no admissible plan ({planning.status}); conflicting rules: {rules}")
-    next(grid([planned.plan for planned in planning.plans]))  # reject ranges before any output
+    _search(request, planning)  # reject unusable settings before any output
     store = _create(data, request, runs_dir, specification, planning, backend)
     for exchange in journal.exchanges:
         store.add_exchange(exchange)
@@ -267,6 +269,19 @@ def _create(
     return store
 
 
+def _search(
+    request: Request, planning: PlanningReport | None, recorded: Sequence[Proposal] = ()
+) -> Search:
+    """Continue from recorded proposals; an explicit request has nothing else to propose."""
+    return Search(
+        [planned.plan for planned in planning.plans] if planning else (),
+        request.search,
+        request.seeds.search,
+        greater_is_better=METRICS[request.evaluation.metric].greater_is_better,
+        recorded=request.explicit or recorded,
+    )
+
+
 def _execute(
     store: RunStore,
     backend: Backend | None,
@@ -287,9 +302,7 @@ def _execute(
         partition=split.fingerprint,
         environment=store.load("environment", Environment).fingerprint,
     )
-    proposals = (
-        grid([planned.plan for planned in planning.plans]) if planning else iter(request.explicit)
-    )
+    search = _search(request, planning, store.proposals())
     data = pd.read_pickle(io.BytesIO(content))
     backend = backend or LocalBackend(request.execution.threads)
     cancel = cancel or Flag()
@@ -302,8 +315,8 @@ def _execute(
         # A frozen winner closes the search for good.
         if store.state()[0] not in SEARCHED and store.find("selection", SelectionRecord) is None:
             Coordinator(
-                store, request, data, split, identities, backend, observer, cancel, broker
-            ).run(proposals)
+                store, request, data, split, identities, backend, observer, cancel, search, broker
+            ).run()
         report = read_run(store.directory)
         if finalize and report.state in SEARCHED:
             Finalizer(store, request, data, split, backend, cancel, emit).run(report.configurations)

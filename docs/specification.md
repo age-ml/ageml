@@ -123,10 +123,34 @@ once. A failed refit prevents testing, a failed test never promotes another conf
 and a test interrupted without a durable outcome is recorded as such, not repeated.
 `--search-only` stops before this; `ageml finalize RUN_DIRECTORY` does it later.
 
-## Execution and budgets
+## Search
 
-Every plan contributes configurations in turn until its finite grid is covered. Ranges need
-a search strategy, which arrives with S8; until then they are rejected before a run starts.
+~~~yaml
+search: {strategy: tpe, batch: 4}   # grid (default), random or tpe
+seeds: {search: 0}
+budget: {trials: 40}
+~~~
+
+Plans take turns to contribute one configuration, whatever the strategy, and no
+configuration is proposed twice. A plan whose finite space is covered leaves the others to
+continue.
+
+- `grid` covers listed values in declared order and rejects ranges before a run starts.
+- `random` draws uniformly, on a logarithmic scale when a range says `log: true`.
+- `tpe` learns each plan's promising values from earlier scores, using Optuna; install
+  `age-ml[tpe]`. The first ten proposals of a plan are random, so give it a larger budget. A
+  configuration that fails counts as worse than any scored one.
+
+`tpe` proposes `batch` configurations at a time and waits for all of them before learning.
+Small batches learn sooner; batches smaller than `execution.workers` can leave workers idle.
+`batch` does not affect the other strategies.
+
+With template source, the same specification, data and library versions propose the same
+configurations whatever the number of workers, as long as fits give the same scores and
+neither time nor lost workers cut the run short. A resumed search continues from its recorded
+proposals.
+
+## Execution and budgets
 
 A configuration under one estimator seed is a trial. A configuration is admitted only if
 its complete seed group fits the remaining `trials` and `fits`, and it has an aggregate

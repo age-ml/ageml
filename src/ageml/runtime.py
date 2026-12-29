@@ -3,7 +3,7 @@
 import logging
 import time
 from collections import deque
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from threading import Event as Flag
@@ -24,12 +24,12 @@ from ageml.domain import (
     Success,
     TrialSpec,
 )
-from ageml.evaluation import judge_output
+from ageml.evaluation import aggregate, judge_output
 from ageml.generation import Generation, generate
 from ageml.llm import Broker, Journal
 from ageml.registry import METRICS
 from ageml.reports import Request, fold_status
-from ageml.search import Proposal
+from ageml.search import Key, Proposal, Search, identify
 from ageml.store import AttemptState, RunState, RunStore
 from ageml.verification import VerificationReport, verify
 from ageml.worker import Job
@@ -72,6 +72,18 @@ class Task:
     source: str
 
 
+@dataclass
+class Group:
+    """The fold scores one configuration still needs before it has an aggregate."""
+
+    proposal: Proposal
+    trials: dict[str, list[float | None]]
+
+    @property
+    def score(self) -> float | None:
+        return aggregate([aggregate(folds) for folds in self.trials.values()])
+
+
 @dataclass(frozen=True)
 class Identities:
     """Fingerprints shared by every trial of a run."""
@@ -95,11 +107,13 @@ class Coordinator:
         backend: Backend,
         observer: Observer | None,
         cancel: Flag,
+        search: Search,
         broker: Broker | None = None,
     ) -> None:
         self.store, self.request, self.partition = store, request, partition
         self.identities, self.backend, self.observer = identities, backend, observer
-        self.broker = broker
+        self.search, self.broker = search, broker
+        self.recorded = {key for key, _ in search.history}
         self.journal = Journal(request.budget.llm_requests, store.exchanges(), store.add_exchange)
         self.cancel = cancel
         columns = request.columns
@@ -111,9 +125,9 @@ class Coordinator:
         self.active: dict[Future[Outcome], tuple[str, Task]] = {}
         self.generating: dict[Future[Generation], str] = {}
         self.waiting: list[Proposal] = []  # admissible, but their source is still being written
-        self.unusable: set[str] = set()  # plans whose generation ended without usable source
         self.dropped: set[str] = set()
-        self.admitted: set[str] = set()
+        self.groups: dict[str, Group] = {}
+        self.admitted: set[Key] = set()
         self.verified: dict[str, tuple[str, CodeRevision, VerificationReport]] = {}
         self.trials = self.fits = 0
         self.reason = "every proposal was evaluated"
@@ -124,7 +138,7 @@ class Coordinator:
     def elapsed(self) -> float:
         return self.earlier + time.monotonic() - self.started
 
-    def run(self, proposals: Iterator[Proposal]) -> None:
+    def run(self) -> None:
         """Recover, then execute until the proposals or a budget end, or cancellation."""
         self._recover()
         self.store.set_state("running", "", self.elapsed)
@@ -134,7 +148,7 @@ class Coordinator:
             ThreadPoolExecutor(self.request.execution.workers) as pool,
         ):
             try:
-                state = self._loop(pool, proposals)
+                state = self._loop(pool)
             except BaseException:
                 self.cancel.set()
                 while self.active or self.generating:
@@ -144,7 +158,7 @@ class Coordinator:
         self.store.set_state(state, self.reason, self.elapsed)
         self._emit("run-ended")
 
-    def _loop(self, pool: ThreadPoolExecutor, proposals: Iterator[Proposal]) -> RunState:
+    def _loop(self, pool: ThreadPoolExecutor) -> RunState:
         workers = self.request.execution.workers
         while True:
             state = self._stopped()
@@ -152,7 +166,7 @@ class Coordinator:
                 state is None
                 and len(self.queue) + len(self.active) < workers
                 and len(self.waiting) < workers
-                and self._admit(proposals)
+                and self._admit()
             ):
                 pass
             while state is None and self.queue and len(self.active) < workers:
@@ -182,7 +196,7 @@ class Coordinator:
         """Fits of one configuration: every estimator seed on every fold."""
         return len(self.request.seeds.estimator) * len(self.partition.folds)
 
-    def _admit(self, proposals: Iterator[Proposal]) -> bool:
+    def _admit(self) -> bool:
         """Reserve a complete seed and fold group, or report that nothing can enter now."""
         seeds = len(self.request.seeds.estimator)
         if self.trials + (len(self.waiting) + 1) * seeds > self.request.budget.trials:
@@ -191,18 +205,21 @@ class Coordinator:
         if not self._affordable(self._group):
             self.reason = "the fit budget ended"
             return False
-        proposal = next(proposals, None)
-        if proposal is None:
+        proposal = self.search.ask()
+        if proposal is None:  # or a batch is unfinished, and this is asked again after it
             self.reason = "every proposal was evaluated"
             return False
         plan = proposal.plan
+        key = identify(plan.fingerprint, proposal.bindings)
+        if key in self.admitted:
+            return True
         validate_plan(plan)
         validate_bindings(plan, proposal.bindings)
-        if plan.fingerprint in self.unusable:
-            return True
+        if key not in self.recorded:
+            self.store.add_proposal(proposal)
         if plan.fingerprint in self.verified or self._sourced(plan):
             self._enter(proposal)
-        elif plan.fingerprint not in self.unusable:
+        else:
             self.waiting.append(proposal)
         return True
 
@@ -215,8 +232,6 @@ class Coordinator:
             if not report.admitted:
                 raise ValueError(f"the source of plan {name} failed: {report}")
             self.verified[name] = (source, revision, report)
-        elif (known := self.store.find(f"generation/{name}", Generation)) is not None:
-            self._accept(known)
         elif name not in self.generating.values():
             if (broker := self.broker) is None:
                 raise ValueError("generation by an LLM needs a broker")
@@ -237,7 +252,7 @@ class Coordinator:
 
     def _accept(self, generation: Generation) -> None:
         if (accepted := generation.accepted) is None:
-            self.unusable.add(generation.plan)
+            self.search.drop(generation.plan)
         else:
             self.verified[generation.plan] = (
                 accepted.source,
@@ -268,8 +283,6 @@ class Coordinator:
             verification=report.fingerprint,
             bindings=proposal.bindings,
         )
-        if configuration.fingerprint in self.admitted:
-            return
         trials = tuple(
             TrialSpec(
                 dataset=self.identities.dataset,
@@ -286,8 +299,7 @@ class Coordinator:
         )
         self.store.put_artifact(source.encode())
         self.store.admit(configuration, trials, (plan, revision, report))
-        self.admitted.add(configuration.fingerprint)
-        self.trials += len(trials)
+        self._join(configuration, trials, plan)
         self.queue.extend(
             Task(configuration.fingerprint, trial, fold, source)
             for trial in trials
@@ -345,10 +357,37 @@ class Coordinator:
                 self._after_failure(task)
             else:
                 self.store.succeed(attempt_id, judged)
+                self._scored(task.configuration, task.trial.fingerprint, task.fold, judged.score)
             self.store.discard_workspace(attempt_id)
             self._emit(
                 "attempt-failed" if isinstance(judged, Failure) else "attempt-succeeded", attempt_id
             )
+
+    def _join(
+        self, configuration: Configuration, trials: Sequence[TrialSpec], plan: PipelinePlan
+    ) -> None:
+        """Expect every fold of every seed from an admitted configuration."""
+        folds = len(self.partition.folds)
+        self.groups[configuration.fingerprint] = Group(
+            Proposal(plan=plan, bindings=configuration.bindings),
+            {trial.fingerprint: [None] * folds for trial in trials},
+        )
+        self.admitted.add(identify(configuration.plan, configuration.bindings))
+        self.trials += len(trials)
+
+    def _scored(self, configuration: str, trial: str, fold: int, score: float) -> None:
+        """Observe a configuration once, when its last fold arrives."""
+        group = self.groups[configuration]
+        group.trials[trial][fold] = score
+        if (total := group.score) is not None:
+            self.search.tell(group.proposal, total)
+
+    def _drop(self, configuration: str) -> None:
+        """Release what a group still reserves, since it can no longer have an aggregate."""
+        if configuration not in self.dropped:
+            self.dropped.add(configuration)
+            self.queue = deque(t for t in self.queue if t.configuration != configuration)
+            self.search.tell(self.groups[configuration].proposal, None)
 
     def _failed_state(self, failure: Failure) -> AttemptState:
         # Running out of the run's own time says nothing about the configuration.
@@ -364,20 +403,23 @@ class Coordinator:
         ]
         status = fold_status(attempts, self.request.execution.max_attempts)
         if status == "failed":
-            # The group can no longer produce an aggregate, so its reservation is released.
-            self.dropped.add(task.configuration)
-            self.queue = deque(t for t in self.queue if t.configuration != task.configuration)
-        elif task.configuration not in self.dropped and self._affordable(1):
-            self.queue.appendleft(task)
+            self._drop(task.configuration)
+        elif task.configuration not in self.dropped:
+            if self._affordable(1):
+                self.queue.appendleft(task)
+            else:
+                self._drop(task.configuration)
 
     def _recover(self) -> None:
         """Requeue only unfinished work of configurations that can still complete."""
+        for generation in self.store.find_all("generation", Generation):
+            self._accept(generation)
         attempts = self.store.attempts()
         self.fits = len(attempts)
         for configuration in self.store.configurations():
-            self.admitted.add(configuration.fingerprint)
             trials = self.store.trials(configuration.fingerprint)
-            self.trials += len(trials)
+            plan = self.store.get_object(configuration.plan, PipelinePlan)
+            self._join(configuration, trials, plan)
             revision = self.store.get_object(configuration.revision, CodeRevision)
             source = self.store.get_artifact(revision.source_digest).decode()
             tasks, failed = [], False
@@ -388,7 +430,13 @@ class Coordinator:
                     failed |= status == "failed"
                     if status == "incomplete":
                         tasks.append(Task(configuration.fingerprint, trial, fold, source))
-            if not failed and self._affordable(len(tasks)):
+                    for result in (a.result for a in mine if a.result is not None):
+                        self._scored(
+                            configuration.fingerprint, trial.fingerprint, fold, result.score
+                        )
+            if failed or not self._affordable(len(tasks)):
+                self._drop(configuration.fingerprint)
+            else:
                 self.queue.extend(tasks)
 
     def _emit(self, kind: EventKind, subject: str = "") -> None:

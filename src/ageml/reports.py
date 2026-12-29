@@ -28,7 +28,14 @@ from ageml.llm import LLM, Exchange
 from ageml.planning import PlanningReport
 from ageml.registry import METRICS
 from ageml.search import Proposal
-from ageml.specification import Budget, Execution, GenerationPolicy, Seeds, Specification
+from ageml.specification import (
+    Budget,
+    Execution,
+    GenerationPolicy,
+    SearchPolicy,
+    Seeds,
+    Specification,
+)
 from ageml.store import AttemptReport, RunState, RunStore
 from ageml.verification import VerificationReport
 
@@ -43,6 +50,7 @@ class Request(Record):
     evaluation: EvaluationPlan
     budget: Budget = Budget()
     seeds: Seeds = Seeds()
+    search: SearchPolicy = SearchPolicy()
     execution: Execution = Execution()
     generation: GenerationPolicy = GenerationPolicy()
     llm: LLM | None = None
@@ -82,6 +90,7 @@ class RunReport(Record):
     planning: PlanningReport | None
     generations: tuple[Generation, ...]
     exchanges: tuple[Exchange, ...]
+    proposals: tuple[Proposal, ...]  # in the order they were made
     configurations: tuple[ConfigurationReport, ...]
 
     selection: SelectionRecord | None
@@ -178,6 +187,7 @@ def read_run(directory: Path) -> RunReport:
         planning=store.find("planning", PlanningReport),
         generations=tuple(store.find_all("generation", Generation)),
         exchanges=tuple(store.exchanges()),
+        proposals=tuple(store.proposals()),
         configurations=tuple(configuration_report(c) for c in store.configurations()),
         selection=selection,
         refits=tuple(by_trial.get(selection.fingerprint, ())) if selection else (),

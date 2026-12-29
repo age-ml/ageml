@@ -1,37 +1,226 @@
-"""Concrete parameter assignments proposed for admissible plans."""
+"""Concrete parameter assignments proposed for admissible plans, through one ask/tell contract."""
 
+import hashlib
 import itertools
-from collections.abc import Iterator, Sequence
+import math
+import random
+from collections import deque
+from collections.abc import Iterable, Iterator, Sequence
+from typing import TYPE_CHECKING
 
-from ageml.domain import Binding, Choices, PipelinePlan, Record
+from ageml.domain import Binding, Choices, Domain, ParameterDomain, PipelinePlan, Record, Value
+from ageml.specification import SearchPolicy
+
+if TYPE_CHECKING:
+    from optuna.distributions import BaseDistribution
+
+DRAWS = 100  # repeated draws before the first unseen assignment is taken in order
 
 
 class Proposal(Record):
     plan: PipelinePlan
     bindings: tuple[Binding, ...]
+    proposer: str = "explicit"
 
 
-def grid(plans: Sequence[PipelinePlan]) -> Iterator[Proposal]:
-    """Take one assignment from each plan in turn, lazily, until every finite grid is covered."""
-    for plan in plans:
-        for declared in plan.domains:
-            if not isinstance(declared.domain, Choices):
-                raise ValueError(f"{declared.key} is a range, which a grid cannot enumerate")
-    pending = [_assignments(plan) for plan in plans]
-    while pending:
-        remaining = []
-        for assignments in pending:
-            if (proposal := next(assignments, None)) is not None:
-                yield proposal
-                remaining.append(assignments)
-        pending = remaining
+type Key = tuple[str, str]
 
 
-def _assignments(plan: PipelinePlan) -> Iterator[Proposal]:
-    values = [d.domain.values for d in plan.domains if isinstance(d.domain, Choices)]
-    for combination in itertools.product(*values):
-        bindings = tuple(
-            Binding(key=declared.key, value=value)
-            for declared, value in zip(plan.domains, combination, strict=True)
+def identify(plan: str, bindings: tuple[Binding, ...]) -> Key:
+    """What makes a proposal new; `repr` keeps 1, 1.0 and True apart."""
+    return plan, repr(bindings)
+
+
+class Search:
+    """Proposes assignments for each plan in turn, from recorded history alone.
+
+    Every new proposal is a function of the settings, the proposals so far and the
+    observations of earlier batches. A resumed search therefore continues as the
+    interrupted one would have, whatever order the work finished in.
+    """
+
+    def __init__(
+        self,
+        plans: Sequence[PipelinePlan],
+        policy: SearchPolicy,
+        seed: int,
+        *,
+        greater_is_better: bool,
+        recorded: Iterable[Proposal] = (),
+    ) -> None:
+        self.policy, self.seed, self.greater_is_better = policy, seed, greater_is_better
+        self.proposer = f"{policy.strategy}@1"
+        if policy.strategy == "grid":
+            for declared in (d for plan in plans for d in plan.domains):
+                if not isinstance(declared.domain, Choices):
+                    message = "is a range, which a grid cannot enumerate; use random or tpe search"
+                    raise ValueError(f"{declared.key} {message}")
+        elif policy.strategy == "tpe":
+            try:
+                import optuna
+            except ImportError as error:
+                message = "tpe search needs Optuna: install age-ml[tpe]"
+                raise ValueError(message) from error
+            self.proposer = f"tpe@optuna-{optuna.__version__}"
+        self.plans = {plan.fingerprint: plan for plan in plans}
+        self.orders = {name: _enumerate(plan) for name, plan in self.plans.items()}
+        self.history: list[tuple[Key, Proposal]] = []
+        self.seen: set[Key] = set()
+        self.scores: dict[Key, float | None] = {}
+        for proposal in recorded:
+            self._add(proposal)
+        self.offered = deque(self.history)
+
+    def ask(self) -> Proposal | None:
+        """The next proposal, or None when none is left or the current batch is unfinished."""
+        while self.offered:
+            key, proposal = self.offered.popleft()
+            if key not in self.scores:
+                return proposal
+        batch = self.policy.batch if self.policy.strategy == "tpe" else 1
+        closed = len(self.history) - len(self.history) % batch
+        if batch > 1 and any(key not in self.scores for key, _ in self.history[:closed]):
+            return None
+        counts = dict.fromkeys(self.plans, 0)
+        for (name, _), _ in self.history:
+            if name in counts:
+                counts[name] += 1
+        for name in sorted(counts, key=lambda name: counts[name]):  # stable: ties keep plan order
+            bindings = self._propose(name, counts[name], closed)
+            if bindings is not None:
+                proposal = Proposal(
+                    plan=self.plans[name], bindings=bindings, proposer=self.proposer
+                )
+                self._add(proposal)
+                return proposal
+            del self.plans[name]  # its space is covered
+        return None
+
+    def tell(self, proposal: Proposal, score: float | None) -> None:
+        """Report the aggregate of a complete group, or None if it can never have one."""
+        self.scores[identify(proposal.plan.fingerprint, proposal.bindings)] = score
+
+    def drop(self, plan: str) -> None:
+        """Stop proposing a plan that cannot run; what it was waiting for will not come."""
+        self.plans.pop(plan, None)
+        for key, _ in self.history:
+            if key[0] == plan:
+                self.scores.setdefault(key, None)
+
+    def _add(self, proposal: Proposal) -> None:
+        key = identify(proposal.plan.fingerprint, proposal.bindings)
+        self.history.append((key, proposal))
+        self.seen.add(key)
+
+    def _propose(self, name: str, index: int, closed: int) -> tuple[Binding, ...] | None:
+        domains = self.plans[name].domains
+        if self.policy.strategy != "grid":
+            coordinates = f"{self.seed}\n{name}\n{index}".encode()
+            seed = int.from_bytes(hashlib.sha256(coordinates).digest()[:4])
+            generator = random.Random(seed)
+            for draw in range(DRAWS):
+                if draw == 0 and self.policy.strategy == "tpe":
+                    values = self._estimate(name, seed, closed)
+                else:
+                    values = tuple(_draw(d.domain, generator) for d in domains)
+                bindings = _bind(domains, values)
+                if identify(name, bindings) not in self.seen:
+                    return bindings
+        ordered = (_bind(domains, values) for values in self.orders[name])
+        return next((b for b in ordered if identify(name, b) not in self.seen), None)
+
+    def _estimate(self, name: str, seed: int, closed: int) -> tuple[Value, ...]:
+        """Ask Optuna's TPE, given the closed batches and what is still pending."""
+        import optuna
+        from optuna.trial import TrialState, create_trial
+
+        domains = self.plans[name].domains
+        distributions = {str(i): _distribution(d.domain) for i, d in enumerate(domains)}
+        verbosity = optuna.logging.get_verbosity()
+        optuna.logging.set_verbosity(optuna.logging.WARNING)  # it announces every new study
+        try:
+            study = optuna.create_study(
+                sampler=optuna.samplers.TPESampler(seed=seed, constant_liar=True),
+                direction="maximize" if self.greater_is_better else "minimize",
+            )
+        finally:
+            optuna.logging.set_verbosity(verbosity)
+        for position, (key, proposal) in enumerate(self.history):
+            if key[0] != name:
+                continue
+            score = self.scores.get(key) if position < closed else None
+            if position >= closed:
+                state = TrialState.RUNNING
+            elif score is None:
+                # Optuna ignores failed trials but ranks unmeasured pruned ones below any score.
+                state = TrialState.PRUNED
+            else:
+                state = TrialState.COMPLETE
+            params = {
+                str(i): _encode(d.domain, binding.value)
+                for i, (d, binding) in enumerate(zip(domains, proposal.bindings, strict=True))
+            }
+            study.add_trial(
+                create_trial(state=state, value=score, params=params, distributions=distributions)
+            )
+        chosen = study.ask(fixed_distributions=distributions).params
+        return tuple(
+            d.domain.values[chosen[str(i)]] if isinstance(d.domain, Choices) else chosen[str(i)]
+            for i, d in enumerate(domains)
         )
-        yield Proposal(plan=plan, bindings=bindings)
+
+
+def _bind(domains: tuple[ParameterDomain, ...], values: tuple[Value, ...]) -> tuple[Binding, ...]:
+    return tuple(Binding(key=d.key, value=v) for d, v in zip(domains, values, strict=True))
+
+
+def _enumerate(plan: PipelinePlan) -> Iterator[tuple[Value, ...]]:
+    """Every assignment in declared order; nothing when a real interval makes that impossible."""
+    axes: list[Iterable[Value]] = []
+    for declared in plan.domains:
+        domain = declared.domain
+        if isinstance(domain, Choices):
+            axes.append(domain.values)
+        elif isinstance(domain.low, int) and isinstance(domain.high, int):
+            axes.append(range(domain.low, domain.high + 1))
+        else:
+            return
+    yield from itertools.product(*axes)
+
+
+def _draw(domain: Domain, generator: random.Random) -> Value:
+    if isinstance(domain, Choices):
+        return generator.choice(domain.values)
+    low, high = domain.low, domain.high
+    if isinstance(low, int) and isinstance(high, int):
+        if not domain.log:
+            return generator.randint(low, high)
+        # Half a unit on both sides gives the end points their share before rounding.
+        drawn = math.exp(generator.uniform(math.log(low - 0.5), math.log(high + 0.5)))
+        return min(max(round(drawn), low), high)
+    if domain.log:
+        drawn = math.exp(generator.uniform(math.log(low), math.log(high)))
+    else:
+        drawn = generator.uniform(low, high)
+    return min(max(drawn, low), high)
+
+
+def _distribution(domain: Domain) -> "BaseDistribution":
+    from optuna.distributions import (
+        CategoricalDistribution,
+        FloatDistribution,
+        IntDistribution,
+    )
+
+    if isinstance(domain, Choices):
+        # Positions stand for values, which Optuna would conflate (1 and True) or refuse (tuples).
+        return CategoricalDistribution(range(len(domain.values)))
+    if isinstance(domain.low, int) and isinstance(domain.high, int):
+        return IntDistribution(domain.low, domain.high, log=domain.log)
+    return FloatDistribution(domain.low, domain.high, log=domain.log)
+
+
+def _encode(domain: Domain, value: Value) -> Value:
+    if isinstance(domain, Choices):
+        return [repr(choice) for choice in domain.values].index(repr(value))
+    return value

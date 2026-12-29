@@ -84,6 +84,18 @@ switches source. Rejected revisions are kept, each naming the revision it repair
 request that wrote it. Cancelled generation is not an outcome and is repeated on resume.
 Factories enter the search as they arrive, so admission order can differ between runs.
 
+## Search
+
+`Search.ask` proposes and `Search.tell` observes. A new proposal depends only on the settings,
+the recorded proposals and the scores of closed batches, so there is no optimizer state to
+save: resuming replays the record. Each proposal is stored in order, naming the strategy and
+Optuna version that made it, before its configuration is admitted. The coordinator tells each
+configuration's outcome once: its aggregate when every seed and fold is in, or none when it can
+no longer have one. Failure is feedback and never a request for new source.
+
+Search is per plan, and plans share the budget by turns. There is no asynchronous mode and no
+pruning, as no component exposes intermediate results yet.
+
 ## Finalization
 
 `selection`, `final-model`, `test-started` and `final-evaluation` are write-once records

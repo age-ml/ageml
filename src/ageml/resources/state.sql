@@ -16,6 +16,13 @@ CREATE TABLE exchanges (
     payload TEXT NOT NULL
 );
 
+-- Every new proposal, in the order the search made them.
+CREATE TABLE proposals (
+    ordinal INTEGER PRIMARY KEY,
+    fingerprint TEXT NOT NULL,
+    payload TEXT NOT NULL
+);
+
 CREATE TABLE configurations (
     ordinal INTEGER PRIMARY KEY,
     fingerprint TEXT NOT NULL UNIQUE,

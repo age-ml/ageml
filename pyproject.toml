@@ -20,6 +20,11 @@ dependencies = [
 [project.scripts]
 ageml = "ageml.__main__:main"
 
+[project.optional-dependencies]
+tpe = [
+    "optuna>=5.1.0",
+]
+
 [build-system]
 requires = ["uv_build>=0.14.0,<0.15.0"]
 build-backend = "uv_build"
@@ -33,6 +38,7 @@ dev = [
     "coverage>=7.14.0",
     "hypothesis>=6.179.0",
     "mypy>=2.1.0",
+    "optuna>=5.1.0",
     "pandas-stubs>=3.1.2.261202",
     "poethepoet>=0.45.0",
     "pytest>=9.0.3",

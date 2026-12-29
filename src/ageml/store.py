@@ -14,8 +14,9 @@ from uuid import uuid4
 from ageml.domain import Configuration, Failure, FoldResult, Record, TrialSpec, digest
 from ageml.llm import Exchange
 from ageml.resources import FILE_STATE_SCHEMA
+from ageml.search import Proposal
 
-DATABASE_VERSION = 2
+DATABASE_VERSION = 3
 
 type RunState = Literal["running", "complete", "interrupted", "budget-exhausted"]
 type AttemptState = Literal["running", "succeeded", "failed", "cancelled", "abandoned"]
@@ -173,6 +174,17 @@ class RunStore:
     def exchanges(self) -> list[Exchange]:
         rows = self._query("SELECT fingerprint, payload FROM exchanges ORDER BY ordinal")
         return [self._decode(Exchange, *row) for row in rows]
+
+    def add_proposal(self, proposal: Proposal) -> None:
+        with self._transaction() as connection:
+            connection.execute(
+                "INSERT INTO proposals (fingerprint, payload) VALUES (?, ?)",
+                (proposal.fingerprint, proposal.canonical_payload()),
+            )
+
+    def proposals(self) -> list[Proposal]:
+        rows = self._query("SELECT fingerprint, payload FROM proposals ORDER BY ordinal")
+        return [self._decode(Proposal, *row) for row in rows]
 
     def get_object[R: Record](self, fingerprint: str, kind: type[R]) -> R:
         rows = self._query("SELECT payload FROM objects WHERE fingerprint = ?", fingerprint)

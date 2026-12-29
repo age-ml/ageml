@@ -111,6 +111,7 @@ class Budget(Record):
 
 class Seeds(Record):
     planning: int = 0
+    search: int = 0
     estimator: tuple[Annotated[int, Field(ge=0)], ...] = Field(default=(0,), min_length=1)
     final: Annotated[int, Field(ge=0)] | None = None  # defaults to the first estimator seed
 
@@ -128,6 +129,13 @@ class Execution(Record):
     threads: int = Field(default=1, ge=1)
     fit_seconds: float = Field(default=300.0, gt=0)
     max_attempts: int = Field(default=2, ge=1)
+
+
+class SearchPolicy(Record):
+    """How values are chosen. TPE learns only between batches, so its choices are repeatable."""
+
+    strategy: Literal["grid", "random", "tpe"] = "grid"
+    batch: int = Field(default=4, ge=1)  # configurations per TPE batch
 
 
 class GenerationPolicy(Record):
@@ -208,6 +216,7 @@ class Specification(Record):
     evaluation: EvaluationPlan
     budget: Budget = Budget()
     seeds: Seeds = Seeds()
+    search: SearchPolicy = SearchPolicy()
     execution: Execution = Execution()
     generation: GenerationPolicy = GenerationPolicy()
     llm: LLM | None = None
