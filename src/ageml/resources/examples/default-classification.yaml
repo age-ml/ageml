@@ -1,0 +1,106 @@
+# The default classification profile: the whole classification catalog, with rules that keep unsuitable
+# combinations out. Copy it, declare your columns and choose a metric; everything else is ready.
+# Delete the route of a column kind your data does not have, and the rule on its step.
+version: 1
+task: classification
+columns:
+  target: target
+  numeric: [number_1, number_2]
+  categorical: [category_1]
+evaluation:
+  metric: balanced_accuracy
+  folds: 5
+search: {strategy: random}
+budget: {trials: 40, plans: 20}
+pipeline:
+  - id: preprocessing
+    routes:
+      - id: numeric
+        columns: numeric
+        steps:
+          - id: numeric_imputer
+            candidates:
+              - use: simple_imputer@1
+                parameters:
+                  strategy: [median, mean]
+                  add_indicator: [false, true]
+              - use: iterative_imputer@1
+          - id: scaler
+            optional: true
+            candidates:
+              - use: standard_scaler@1
+              - use: min_max_scaler@1
+              - use: robust_scaler@1
+      - id: categorical
+        columns: categorical
+        steps:
+          - id: categorical_imputer
+            candidates:
+              - use: categorical_imputer@1
+                parameters:
+                  strategy: [most_frequent, constant]
+          - id: encoder
+            candidates:
+              - use: one_hot_encoder@1
+                parameters:
+                  min_frequency: [null, 5]
+              - use: ordinal_encoder@1
+  - id: model
+    candidates:
+      - use: logistic_regression@1
+        parameters:
+          alpha: {low: 0.001, high: 100.0, log: true}
+          max_iter: [1000]
+      - use: decision_tree_classifier@1
+        parameters:
+          max_depth: [null, 3, 5, 10]
+          min_samples_leaf: {low: 1, high: 20}
+      - use: random_forest_classifier@1
+        parameters:
+          n_estimators: [200]
+          max_depth: [null, 5, 10, 20]
+          min_samples_leaf: {low: 1, high: 10}
+          max_features: [sqrt, 0.5, 1.0]
+      - use: hist_gradient_boosting_classifier@1
+        parameters:
+          learning_rate: {low: 0.01, high: 0.3, log: true}
+          max_iter: [100, 300]
+          max_leaf_nodes: [15, 31, 63]
+          min_samples_leaf: {low: 5, high: 50}
+          l2_regularization: [0.0, 0.1, 1.0]
+      - use: svc@1
+        parameters:
+          C: {low: 0.01, high: 100.0, log: true}
+          kernel: [rbf, linear]
+          gamma: [scale, auto]
+      - use: k_neighbors_classifier@1
+        parameters:
+          n_neighbors: {low: 1, high: 30}
+          weights: [uniform, distance]
+      - use: mlp_classifier@1
+        parameters:
+          hidden_layer_sizes: [[32], [64], [64, 32]]
+          alpha: {low: 0.00001, high: 0.1, log: true}
+          max_iter: [500]
+constraints:
+  - id: distances-and-gradients-need-scaled-features
+    when:
+      steps:
+        - step: model
+          use: [
+              logistic_regression@1,
+              svc@1,
+              k_neighbors_classifier@1,
+              mlp_classifier@1,
+            ]
+    require: [{step: scaler}]
+  - id: only-trees-can-read-ordinal-codes
+    when:
+      steps: [{step: encoder, use: [ordinal_encoder@1]}]
+    require:
+      - step: model
+        use: [
+            decision_tree_classifier@1,
+            random_forest_classifier@1,
+            hist_gradient_boosting_classifier@1,
+          ]

@@ -96,7 +96,7 @@ plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
 # These libraries ship no type information.
-module = ["sklearn.*", "z3.*"]
+module = ["sklearn.*", "threadpoolctl.*", "z3.*"]
 ignore_missing_imports = true
 
 [tool.ruff]

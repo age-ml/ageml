@@ -42,6 +42,51 @@ Values must already have the parameter's native type: `'10'` is not an integer. 
 literal is accepted where a float is expected. Seeds such as `random_state` belong to
 AGE-ML and cannot be declared.
 
+## Catalog
+
+These are the registered components; each parameter not listed keeps the library's value.
+
+| Transformer | Columns | Missing values | Parameters |
+|---|---|---|---|
+| `simple_imputer@1` | numeric | removes | `strategy`, `add_indicator` |
+| `iterative_imputer@1` | numeric | removes | `max_iter`, `tol` |
+| `standard_scaler@1` | numeric | keeps | `with_mean`, `with_std` |
+| `min_max_scaler@1` | numeric | keeps | `feature_range`, `clip` |
+| `robust_scaler@1` | numeric | keeps | `with_centering`, `with_scaling` |
+| `categorical_imputer@1` | categorical | removes | `strategy` (`most_frequent` if undeclared) |
+| `one_hot_encoder@1` | categorical to numeric | removes | `min_frequency` |
+| `ordinal_encoder@1` | categorical to numeric | removes | none |
+
+| Classifier | Regressor | Missing values | Parameters |
+|---|---|---|---|
+| `logistic_regression@1` | | rejects | `alpha`, `max_iter` |
+| | `ridge@1` | rejects | `alpha` |
+| | `elastic_net@1` | rejects | `alpha`, `l1_ratio`, `max_iter` |
+| `decision_tree_classifier@1` | `decision_tree_regressor@1` | keeps | `max_depth`, `min_samples_leaf` |
+| `random_forest_classifier@1` | `random_forest_regressor@1` | keeps | `n_estimators`, `max_depth`, `min_samples_leaf`, `max_features` |
+| `hist_gradient_boosting_classifier@1` | `hist_gradient_boosting_regressor@1` | keeps | `learning_rate`, `max_iter`, `max_depth`, `max_leaf_nodes`, `min_samples_leaf`, `l2_regularization` |
+| `svc@1` | | rejects | `C`, `kernel`, `gamma` |
+| | `svr@1` | rejects | `C`, `kernel`, `gamma`, `epsilon` |
+| `k_neighbors_classifier@1` | `k_neighbors_regressor@1` | rejects | `n_neighbors`, `weights` |
+| `mlp_classifier@1` | `mlp_regressor@1` | rejects | `hidden_layer_sizes`, `alpha`, `max_iter` |
+
+Two rules follow from these capabilities and need no declaration:
+
+- If a numeric column has missing values in the development rows, a plan must impute before
+  anything that rejects them. When nothing satisfies this, planning names the rule
+  `missing-values-need-imputation`. Missing values that occur only in test rows are not
+  foreseen, so keep an imputer if new data may have them.
+- `svc@1` gives no probabilities, so it cannot be a candidate under `roc_auc` or `log_loss`.
+
+`default-classification.yaml` and `default-regression.yaml`, among the packaged examples, offer
+this whole catalog with sensible domains and constraints. To start from one:
+
+~~~bash
+python -c "from ageml.resources import DIR_EXAMPLES; print((DIR_EXAMPLES / 'default-classification.yaml').read_text())" > specification.yaml
+~~~
+
+Then declare your columns, and delete the route of a column kind you do not have.
+
 ## Constraints
 
 ~~~yaml
@@ -63,7 +108,7 @@ its siblings available.
 
 `data` compares facts about the development rows (never the test rows) with inclusive
 bounds: `rows`, `numeric_features`, `categorical_features`, `columns_with_missing`,
-`max_categories`, `classes` and `minority_fraction`.
+`numeric_with_missing`, `max_categories`, `classes` and `minority_fraction`.
 
 `semantic` states a condition in natural language. While unresolved it is *unknown*: a plan
 is admitted only if the rule would be satisfied either way. With `llm` settings, a model

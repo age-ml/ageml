@@ -33,7 +33,7 @@ from ageml.domain import (
     Value,
 )
 from ageml.llm import LLM
-from ageml.registry import METRICS, canonical_value, component
+from ageml.registry import COMPONENTS, METRICS, canonical_value, component, supports
 
 
 class Issue(Record):
@@ -177,6 +177,7 @@ class DataCondition(Record):
     numeric_features: Bounds | None = None
     categorical_features: Bounds | None = None
     columns_with_missing: Bounds | None = None
+    numeric_with_missing: Bounds | None = None
     max_categories: Bounds | None = None
     classes: Bounds | None = None
     minority_fraction: Bounds | None = None
@@ -283,6 +284,16 @@ def _defects(spec: Specification) -> Iterator[Issue]:
     elif metric.task != spec.task:
         message = f"{spec.evaluation.metric} does not measure {spec.task}"
         yield Issue(path="evaluation.metric", message=message)
+
+    if metric is not None:
+        last_path = f"pipeline.{len(spec.pipeline) - 1}.candidates"
+        for index, candidate in enumerate(spec.pipeline[-1].candidates):
+            if candidate.use not in COMPONENTS:
+                continue  # reported below
+            try:
+                supports(candidate.use, spec.evaluation.metric)
+            except ValueError as error:
+                yield Issue(path=f"{last_path}.{index}.use", message=str(error))
 
     kinds: set[ColumnKind] = set()
     if spec.columns.numeric:

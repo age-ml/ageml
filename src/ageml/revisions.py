@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from ageml.compilation import render, validate_plan
+from ageml.compilation import render, unhandled_missing, validate_plan
 from ageml.domain import (
     CodeRevision,
     Configuration,
@@ -29,7 +29,7 @@ from ageml.evaluation import judge_output
 from ageml.generation import GeneratedRevision, Generation
 from ageml.judgments import resolve
 from ageml.planning import Choice, PlannedPipeline, PlanningReport, RuleOutcome
-from ageml.registry import METRICS
+from ageml.registry import require_metric
 from ageml.reports import Request, RunReport, TrialReport, fold_status
 from ageml.rules import judge, slots
 from ageml.runtime import Identities, trial_specs
@@ -161,9 +161,9 @@ def draft(
     request, spec, planning = report.request, report.specification, report.planning
     previous = request.evaluation.metric
     if metric is not None and metric != previous:
-        declared = METRICS.get(metric)
-        if declared is None or declared.task != request.task:
-            raise ValueError(f"{metric!r} is not a {request.task} metric")
+        plans = [p for name, p in known_plans(report).items() if not edit or name != edit.base.plan]
+        plans += [edit.plan] if edit else []
+        require_metric(metric, request.task, (p.nodes[-1].candidate_id for p in plans))
         evaluation = request.evaluation.model_copy(update={"metric": metric})
         request = request.model_copy(update={"evaluation": evaluation})
         spec = spec and spec.model_copy(update={"evaluation": evaluation})
@@ -274,6 +274,8 @@ def _replan(report: RunReport, replaced: str, plan: PipelinePlan) -> PlanningRep
     if defects := [f"{issue.path}: {issue.message}" for issue in plan_defects(spec, plan)]:
         raise ValueError("\n".join(defects))
     validate_plan(plan)
+    if planning.profile.numeric_with_missing and (node := unhandled_missing(plan)):
+        raise ValueError(f"{node} cannot receive missing values; impute them before it")
     chosen: dict[str, str | None] = {slot.step_id: None for slot in slots(spec)}
     chosen |= {node.node_id: node.candidate_id for node in plan.walk()}
     outcomes = []

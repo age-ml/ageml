@@ -8,11 +8,14 @@ from typing import Any, Literal
 import pandas as pd
 import z3
 
-from ageml.compilation import build_plan, validate_plan
+from ageml.compilation import build_plan, unhandled_missing, validate_plan
 from ageml.domain import DataProfile, PipelinePlan, Record
 from ageml.judgments import Judgment
+from ageml.registry import component
 from ageml.rules import Outcome, Slot, admissible, data_holds, judge, slots
 from ageml.specification import Atom, Rule, Specification
+
+IMPUTATION = "missing-values-need-imputation"  # a built-in rule, named in conflicts
 
 
 class Choice(Record):
@@ -54,6 +57,7 @@ def profile(spec: Specification, development: pd.DataFrame) -> DataProfile:
         numeric_features=len(columns.numeric),
         categorical_features=len(columns.categorical),
         columns_with_missing=int(features.isna().any().sum()),
+        numeric_with_missing=int(features[list(columns.numeric)].isna().any().sum()),
         max_categories=max((int(features[n].nunique()) for n in columns.categorical), default=0),
         classes=None if shares is None else len(shares),
         minority_fraction=None if shares is None else float(shares.min()),
@@ -81,6 +85,9 @@ class _Solver:
         }
         for slot in self.slots:
             self._structure(slot)
+        if facts.numeric_with_missing:
+            tracker = z3.Bool(IMPUTATION, self.context)
+            self.solver.assert_and_track(self._imputation(spec), tracker)
         rules = [rule for rule in spec.constraints if data_holds(rule, facts)]
         self.soft = [self._translate(rule) for rule in rules if rule.soft]
         for rule in rules:
@@ -97,6 +104,23 @@ class _Solver:
         self.solver.add(z3.Implies(parent_omitted, omitted))
         if not slot.optional:
             self.solver.add(z3.Implies(omitted, parent_omitted))
+
+    def _imputation(self, spec: Specification) -> Any:
+        """Along the numeric columns' path, whatever rejects missing values follows an imputer."""
+        clauses: list[Any] = []
+        imputers: list[Any] = []
+        for stage in spec.pipeline:
+            routed = [s for r in stage.routes if r.columns == "numeric" for s in r.steps]
+            for step in routed or [stage]:
+                found = []
+                for use in (candidate.use for candidate in step.candidates):
+                    if component(use).missing == "rejects":
+                        chosen = self.options[step.id, use]
+                        clauses.append(z3.Implies(chosen, z3.Or(*imputers, self.context)))
+                    elif component(use).missing == "removes":
+                        found.append(self.options[step.id, use])
+                imputers += found
+        return z3.And(*clauses, self.context)
 
     def _atom(self, atom: Atom) -> Any:
         return z3.Or(
@@ -198,6 +222,8 @@ def _planned(
         raise RuntimeError(f"the solver proposed an inadmissible selection: {selection}")
     plan = build_plan(spec, selection)
     validate_plan(plan)
+    if facts.numeric_with_missing and (node := unhandled_missing(plan)):
+        raise RuntimeError(f"the solver sent missing values to {node}: {selection}")
     return PlannedPipeline(
         plan=plan,
         selection=tuple(

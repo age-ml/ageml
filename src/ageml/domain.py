@@ -165,6 +165,7 @@ class DataProfile(Record):
     numeric_features: int
     categorical_features: int
     columns_with_missing: int
+    numeric_with_missing: int
     max_categories: int
     classes: int | None
     minority_fraction: float | None

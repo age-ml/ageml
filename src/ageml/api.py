@@ -29,7 +29,7 @@ from ageml.finalization import Finalizer
 from ageml.judgments import assess, resolve
 from ageml.llm import LLM, Broker, Journal
 from ageml.planning import PlanningReport, enumerate_plans, profile
-from ageml.registry import METRICS
+from ageml.registry import METRICS, require_metric
 from ageml.reports import Request, RunReport, read_run
 from ageml.revisions import (
     FILE_BASE,
@@ -168,9 +168,7 @@ def run_plan(
     """Evaluate one explicit configuration on validation data, without a specification."""
     validate_plan(plan)
     validate_bindings(plan, bindings)
-    metric = METRICS.get(evaluation.metric)
-    if metric is None or metric.task != plan.task:
-        raise ValueError(f"{evaluation.metric!r} is not a {plan.task} metric")
+    require_metric(evaluation.metric, plan.task, [plan.nodes[-1].candidate_id])
     if issues := list(data_defects(plan.task, columns, data)):
         raise SpecificationError(issues)
     request = Request.model_validate(

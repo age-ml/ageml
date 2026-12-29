@@ -1,6 +1,6 @@
 """The shared source of component identity, typed parameters, capabilities and seed targets."""
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from functools import cache
 from typing import Annotated, Any, Literal
@@ -12,6 +12,7 @@ from ageml.domain import ColumnKind, Task, Value
 
 Positive = Annotated[int, Ge(1)]
 PositiveFloat = Annotated[float, Gt(0)]
+NonNegativeFloat = Annotated[float, Ge(0)]
 NUMERIC: frozenset[ColumnKind] = frozenset({"numeric"})
 CATEGORICAL: frozenset[ColumnKind] = frozenset({"categorical"})
 COLUMN_TRANSFORMER = "column_transformer@1"
@@ -25,10 +26,14 @@ class Component:
     path: str
     parameters: Mapping[str, Any] = field(default_factory=dict)
     fixed: Mapping[str, Value] = field(default_factory=dict)
+    # Values of undeclared parameters whose library default does not suit the component.
+    defaults: Mapping[str, Value] = field(default_factory=dict)
     accepts: frozenset[ColumnKind] = NUMERIC
     produces: ColumnKind | None = None  # None: the kinds it received
     estimates: Task | None = None
     seed_parameter: str | None = None
+    missing: Literal["removes", "keeps", "rejects"] = "keeps"  # what it does with missing values
+    probabilities: bool = True  # whether a classifier can predict them
 
     @property
     def module(self) -> str:
@@ -39,11 +44,29 @@ class Component:
         return self.path.rpartition(".")[2]
 
 
+TREE = {"max_depth": Positive | None, "min_samples_leaf": Positive}
 FOREST = {
+    **TREE,
     "n_estimators": Positive,
-    "max_depth": Positive | None,
-    "min_samples_leaf": Positive,
     "max_features": Literal["sqrt", "log2"] | Annotated[float, Gt(0), Le(1)] | None,
+}
+BOOSTING = {
+    **TREE,
+    "learning_rate": PositiveFloat,
+    "max_iter": Positive,
+    "max_leaf_nodes": Annotated[int, Ge(2)] | None,
+    "l2_regularization": NonNegativeFloat,
+}
+KERNEL = {
+    "C": PositiveFloat,
+    "kernel": Literal["linear", "poly", "rbf", "sigmoid"],
+    "gamma": Literal["scale", "auto"] | PositiveFloat,
+}
+NEIGHBORS = {"n_neighbors": Positive, "weights": Literal["uniform", "distance"]}
+MLP = {
+    "hidden_layer_sizes": tuple[Positive, ...],
+    "alpha": NonNegativeFloat,
+    "max_iter": Positive,
 }
 COMPONENTS = {
     item.candidate_id: item
@@ -53,19 +76,23 @@ COMPONENTS = {
             "simple_imputer@1",
             "sklearn.impute.SimpleImputer",
             {"strategy": Literal["mean", "median", "most_frequent"], "add_indicator": bool},
+            missing="removes",
         ),
         Component(
             "iterative_imputer@1",
             "sklearn.impute.IterativeImputer",
             {"max_iter": Positive, "tol": PositiveFloat},
             seed_parameter="random_state",
+            missing="removes",
         ),
         Component(
             "categorical_imputer@1",
             "sklearn.impute.SimpleImputer",
             {"strategy": Literal["most_frequent", "constant"]},
             fixed={"fill_value": "missing"},
+            defaults={"strategy": "most_frequent"},
             accepts=CATEGORICAL,
+            missing="removes",
         ),
         Component(
             "standard_scaler@1",
@@ -78,12 +105,30 @@ COMPONENTS = {
             {"feature_range": tuple[float, float], "clip": bool},
         ),
         Component(
+            "robust_scaler@1",
+            "sklearn.preprocessing.RobustScaler",
+            {"with_centering": bool, "with_scaling": bool},
+        ),
+        Component(
             "one_hot_encoder@1",
             "sklearn.preprocessing.OneHotEncoder",
             {"min_frequency": Positive | None},
             fixed={"handle_unknown": "ignore", "sparse_output": False},
             accepts=CATEGORICAL,
             produces="numeric",
+            missing="removes",
+        ),
+        Component(
+            "ordinal_encoder@1",
+            "sklearn.preprocessing.OrdinalEncoder",
+            fixed={
+                "handle_unknown": "use_encoded_value",
+                "unknown_value": -1,
+                "encoded_missing_value": -2,
+            },
+            accepts=CATEGORICAL,
+            produces="numeric",
+            missing="removes",
         ),
         Component(
             "logistic_regression@1",
@@ -91,15 +136,12 @@ COMPONENTS = {
             {"alpha": PositiveFloat, "max_iter": Positive},
             estimates="classification",
             seed_parameter="random_state",
+            missing="rejects",
         ),
         Component(
-            "mlp_classifier@1",
-            "sklearn.neural_network.MLPClassifier",
-            {
-                "hidden_layer_sizes": tuple[Positive, ...],
-                "alpha": Annotated[float, Ge(0)],
-                "max_iter": Positive,
-            },
+            "decision_tree_classifier@1",
+            "sklearn.tree.DecisionTreeClassifier",
+            TREE,
             estimates="classification",
             seed_parameter="random_state",
         ),
@@ -111,9 +153,58 @@ COMPONENTS = {
             seed_parameter="random_state",
         ),
         Component(
+            "hist_gradient_boosting_classifier@1",
+            "sklearn.ensemble.HistGradientBoostingClassifier",
+            BOOSTING,
+            estimates="classification",
+            seed_parameter="random_state",
+        ),
+        Component(
+            "svc@1",
+            "sklearn.svm.SVC",
+            KERNEL,
+            estimates="classification",
+            missing="rejects",
+            probabilities=False,
+        ),
+        Component(
+            "k_neighbors_classifier@1",
+            "sklearn.neighbors.KNeighborsClassifier",
+            NEIGHBORS,
+            estimates="classification",
+            missing="rejects",
+        ),
+        Component(
+            "mlp_classifier@1",
+            "sklearn.neural_network.MLPClassifier",
+            MLP,
+            estimates="classification",
+            seed_parameter="random_state",
+            missing="rejects",
+        ),
+        Component(
             "ridge@1",
             "sklearn.linear_model.Ridge",
-            {"alpha": Annotated[float, Ge(0)]},
+            {"alpha": NonNegativeFloat},
+            estimates="regression",
+            seed_parameter="random_state",
+            missing="rejects",
+        ),
+        Component(
+            "elastic_net@1",
+            "sklearn.linear_model.ElasticNet",
+            {
+                "alpha": PositiveFloat,
+                "l1_ratio": Annotated[float, Ge(0), Le(1)],
+                "max_iter": Positive,
+            },
+            estimates="regression",
+            missing="rejects",
+        ),
+        Component(
+            "decision_tree_regressor@1",
+            "sklearn.tree.DecisionTreeRegressor",
+            TREE,
             estimates="regression",
             seed_parameter="random_state",
         ),
@@ -123,6 +214,35 @@ COMPONENTS = {
             FOREST,
             estimates="regression",
             seed_parameter="random_state",
+        ),
+        Component(
+            "hist_gradient_boosting_regressor@1",
+            "sklearn.ensemble.HistGradientBoostingRegressor",
+            BOOSTING,
+            estimates="regression",
+            seed_parameter="random_state",
+        ),
+        Component(
+            "svr@1",
+            "sklearn.svm.SVR",
+            KERNEL | {"epsilon": NonNegativeFloat},
+            estimates="regression",
+            missing="rejects",
+        ),
+        Component(
+            "k_neighbors_regressor@1",
+            "sklearn.neighbors.KNeighborsRegressor",
+            NEIGHBORS,
+            estimates="regression",
+            missing="rejects",
+        ),
+        Component(
+            "mlp_regressor@1",
+            "sklearn.neural_network.MLPRegressor",
+            MLP,
+            estimates="regression",
+            seed_parameter="random_state",
+            missing="rejects",
         ),
     )
 }
@@ -152,6 +272,20 @@ def component(candidate_id: str) -> Component:
         return COMPONENTS[candidate_id]
     except KeyError:
         raise ValueError(f"unknown candidate {candidate_id!r}") from None
+
+
+def supports(candidate_id: str, metric: str) -> None:
+    """Reject a model that cannot produce what a metric needs."""
+    if METRICS[metric].needs_probabilities and not component(candidate_id).probabilities:
+        raise ValueError(f"{candidate_id} gives no probabilities, which {metric} needs")
+
+
+def require_metric(metric: str, task: Task, models: Iterable[str]) -> None:
+    """Reject a metric that does not measure the task or that a model cannot support."""
+    if metric not in METRICS or METRICS[metric].task != task:
+        raise ValueError(f"{metric!r} is not a {task} metric")
+    for candidate_id in models:
+        supports(candidate_id, metric)
 
 
 @cache

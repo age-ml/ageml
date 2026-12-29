@@ -35,7 +35,8 @@ def build_plan(spec: Specification, selection: Mapping[str, str | None]) -> Pipe
         if chosen is None:
             return ()
         (candidate,) = (item for item in step.candidates if item.use == chosen)
-        for name, domain in candidate.parameters.items():
+        defaults = {n: Choices(values=(v,)) for n, v in component(chosen).defaults.items()}
+        for name, domain in {**defaults, **candidate.parameters}.items():
             key = ParameterKey(node_id=step.id, candidate_id=chosen, name=name)
             domains.append(ParameterDomain(key=key, domain=_native(key, domain)))
         return (PlanNode(node_id=step.id, candidate_id=chosen),)
@@ -93,6 +94,24 @@ def validate_plan(plan: PipelinePlan) -> None:
             raise ValueError(f"{key} is declared more than once")
         if _native(key, declared.domain) != declared.domain:
             raise ValueError(f"{key} has a domain that is not in native form")
+    for node in plan.walk():
+        for name in component(node.candidate_id).defaults:
+            key = ParameterKey(node_id=node.node_id, candidate_id=node.candidate_id, name=name)
+            if key not in keys:
+                raise ValueError(f"{key} needs a domain; its library default does not work")
+
+
+def unhandled_missing(plan: PipelinePlan) -> str | None:
+    """The node that missing numeric values would reach although it rejects them."""
+    routed = [n for r in plan.nodes[0].routes if r.columns == "numeric" for n in r.nodes]
+    for node in (*routed, *plan.nodes):
+        handling = component(node.candidate_id).missing
+        if handling == "rejects":
+            return node.node_id
+        if handling == "removes":
+            break
+    # Categorical columns need no check: only encoders lead to a model, and they remove them.
+    return None
 
 
 def validate_bindings(plan: PipelinePlan, bindings: tuple[Binding, ...]) -> None:

@@ -25,7 +25,8 @@ def run_pipeline() -> None:
             "row": range(40),
         }
     )
-    spec = specification.load_specification(examples / "mixed-classification.yaml")
+    specs = {f.name: specification.load_specification(f) for f in examples.glob("*.yaml")}
+    spec = specs["mixed-classification.yaml"]
     result = api.run(frame, spec, runs_dir=Path("runs"))
     if api.load_run(result.directory) != result or result.final_evaluation is None:
         raise RuntimeError("The installed wheel could not run and recover a pipeline")
