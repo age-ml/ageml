@@ -4,13 +4,15 @@ A clean reimplementation of specification-driven agentic AutoML.
 
 Implemented so far: strict YAML specifications for classification and regression, planned under
 declarative constraints, compiled into a reviewed template or written by an LLM and verified,
-searched by grid, random or TPE, and executed with complete provenance (roadmap stages S1-S8).
+searched by grid, random or TPE, and executed with complete provenance (roadmap stages S1-S9).
 
 ~~~bash
 ageml validate specification.yaml
 ageml plan specification.yaml --data data.csv
 ageml run specification.yaml --data data.csv --runs-dir runs
 ageml resume runs/RUN_ID
+ageml export runs/RUN_ID edit/
+ageml revise runs/RUN_ID --edit edit/ --image localhost/ageml-worker
 ~~~
 
 ~~~python
@@ -66,7 +68,7 @@ uv run poe install-hooks
 
 - [Architecture](docs/architecture.md): ownership, boundaries and scientific contracts.
 - [Complete reimplementation plan](docs/reimplementation-plan.md): ordered TDD stages.
-- [Next slice](docs/next-step.md): human edits and selective reruns.
+- [Next slice](docs/next-step.md): the supported classical product.
 - [Provenance](docs/provenance.md) and [reuse ledger](docs/reuse-ledger.md).
 - [Release policy](docs/releases.md).
 

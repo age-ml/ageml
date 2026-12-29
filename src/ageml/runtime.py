@@ -17,6 +17,8 @@ from ageml.domain import (
     Binding,
     CodeRevision,
     Configuration,
+    DatasetSnapshot,
+    Environment,
     Failure,
     Outcome,
     Partition,
@@ -30,11 +32,13 @@ from ageml.llm import Broker, Journal
 from ageml.registry import METRICS
 from ageml.reports import Request, fold_status
 from ageml.search import Key, Proposal, Search, identify
+from ageml.specification import Seeds
 from ageml.store import AttemptState, RunState, RunStore
 from ageml.verification import VerificationReport, verify
 from ageml.worker import Job
 
 REFIT_FITS = 1  # always reserved, so a search cannot consume the final refit
+UNTRUSTED = "source that no one reviewed runs only in a container; pass a backend or image"
 logger = logging.getLogger(__name__)
 
 type EventKind = Literal[
@@ -92,6 +96,41 @@ class Identities:
     evaluation: str
     partition: str
     environment: str
+
+    @classmethod
+    def of(
+        cls,
+        request: Request,
+        dataset: DatasetSnapshot,
+        split: Partition,
+        environment: Environment,
+    ) -> "Identities":
+        return cls(
+            dataset=dataset.fingerprint,
+            evaluation=request.evaluation.fingerprint,
+            partition=split.fingerprint,
+            environment=environment.fingerprint,
+        )
+
+
+def trial_specs(
+    configuration: Configuration, plan: PipelinePlan, identities: Identities, seeds: Seeds
+) -> tuple[TrialSpec, ...]:
+    """The complete seed group of a configuration."""
+    return tuple(
+        TrialSpec(
+            dataset=identities.dataset,
+            evaluation=identities.evaluation,
+            partition=identities.partition,
+            environment=identities.environment,
+            plan=configuration.plan,
+            revision=configuration.revision,
+            bindings=configuration.bindings,
+            estimator_seed=seed,
+            seeds=assign_seeds(plan, seed),
+        )
+        for seed in seeds.estimator
+    )
 
 
 class Coordinator:
@@ -276,27 +315,14 @@ class Coordinator:
         plan = proposal.plan
         source, revision, report = self.verified[plan.fingerprint]
         if revision.origin != "template" and self.backend.image is None:
-            raise ValueError("source written by an LLM runs only in a container")
+            raise ValueError(UNTRUSTED)
         configuration = Configuration(
             plan=plan.fingerprint,
             revision=revision.fingerprint,
             verification=report.fingerprint,
             bindings=proposal.bindings,
         )
-        trials = tuple(
-            TrialSpec(
-                dataset=self.identities.dataset,
-                evaluation=self.identities.evaluation,
-                partition=self.identities.partition,
-                environment=self.identities.environment,
-                plan=configuration.plan,
-                revision=configuration.revision,
-                bindings=configuration.bindings,
-                estimator_seed=seed,
-                seeds=assign_seeds(plan, seed),
-            )
-            for seed in self.request.seeds.estimator
-        )
+        trials = trial_specs(configuration, plan, self.identities, self.request.seeds)
         self.store.put_artifact(source.encode())
         self.store.admit(configuration, trials, (plan, revision, report))
         self._join(configuration, trials, plan)

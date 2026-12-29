@@ -20,6 +20,7 @@ from ageml.domain import (
     Failure,
     FinalEvaluation,
     FinalModel,
+    Lineage,
     Outcome,
     Partition,
     PipelinePlan,
@@ -165,6 +166,8 @@ class Finalizer:
             return Failure(kind="cancelled", message=message)
 
     def _evaluate(self, model: FinalModel, outcome: Outcome) -> FinalEvaluation:
+        lineage = self.store.find("lineage", Lineage)
+        exposed = lineage is not None and lineage.test_exposed
         judged = (
             outcome
             if isinstance(outcome, Failure)
@@ -174,7 +177,7 @@ class Finalizer:
                 self.partition.test,
                 self.partition.classes,
                 outcome,
-                role="test",
+                role="post-hoc-test" if exposed else "test",
             )
         )
         if isinstance(judged, Failure):

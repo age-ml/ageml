@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Sequence
 from functools import partial
-from typing import Any, Literal
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -36,6 +36,7 @@ from ageml.domain import (
     Label,
     Partition,
     Prediction,
+    ScoreRole,
     Success,
     Task,
     digest,
@@ -205,7 +206,7 @@ def judge_output(
     rows: tuple[int, ...],
     classes: tuple[Label, ...],
     output: Success,
-    role: Literal["validation", "test"] = "validation",
+    role: ScoreRole = "validation",
 ) -> FoldResult | Failure:
     """Turn untrusted worker output into a scored result, or into a truthful failure."""
     try:
@@ -220,7 +221,7 @@ def _scored(
     rows: tuple[int, ...],
     classes: tuple[Label, ...],
     output: Success,
-    role: Literal["validation", "test"],
+    role: ScoreRole,
 ) -> FoldResult:
     if output.row_ids != rows:
         raise ValueError("predictions do not cover the expected rows exactly once, in order")

@@ -25,6 +25,8 @@ from ageml.domain import (
     ColumnKind,
     ColumnRoles,
     EvaluationPlan,
+    PipelinePlan,
+    PlanNode,
     Range,
     Record,
     Task,
@@ -317,6 +319,34 @@ def _defects(spec: Specification) -> Iterator[Issue]:
             produced |= route_kinds
         kinds = produced | (kinds if stage.optional else set())
     yield from _rule_defects(spec)
+
+
+def plan_defects(spec: Specification, plan: PipelinePlan) -> Iterator[Issue]:
+    """Check a plan as if it were the only pipeline its specification declared."""
+
+    def chosen(node: PlanNode) -> tuple[Candidate, ...]:
+        owned = {
+            d.key.name: d.domain
+            for d in plan.domains
+            if (d.key.node_id, d.key.candidate_id) == (node.node_id, node.candidate_id)
+        }
+        return (Candidate(use=node.candidate_id, parameters=owned),)
+
+    def stage(node: PlanNode) -> Stage:
+        if not node.routes:
+            return Stage(id=node.node_id, candidates=chosen(node))
+        routes = tuple(
+            Route.model_construct(
+                id=route.route_id,
+                columns=route.columns,
+                steps=tuple(Step(id=n.node_id, candidates=chosen(n)) for n in route.nodes),
+            )
+            for route in node.routes
+        )
+        return Stage(id=node.node_id, routes=routes)
+
+    alone = {"pipeline": tuple(stage(node) for node in plan.nodes), "constraints": ()}
+    yield from _defects(spec.model_copy(update=alone))
 
 
 def _rule_defects(spec: Specification) -> Iterator[Issue]:

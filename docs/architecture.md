@@ -34,7 +34,7 @@ dependent work. Independent testing follows a frozen winner and exact refitted m
 
 Create these modules as their first behavior arrives. Current modules:
 domain, factory (the data-free source contract), registry, specification, rules, planning,
-compilation, verification, llm, generation, judgments, search, evaluation, worker, backends, store, runtime, finalization, reports and api.
+compilation, verification, llm, generation, judgments, search, evaluation, worker, backends, store, runtime, revisions, finalization, reports and api.
 `import ageml` stays free of scientific dependencies; users import `ageml.api`.
 
 Each run owns one directory: `state.sqlite` holds the authoritative records and
@@ -101,6 +101,20 @@ pruning, as no component exposes intermediate results yet.
 `selection`, `final-model`, `test-started` and `final-evaluation` are write-once records
 committed in that order, so a restart continues from the last one. `test-started` precedes
 the first exposure of test features. Models are deserialized only inside workers.
+
+## Revisions
+
+`revisions.draft` works out a derived run from a report alone, which is also what a preview
+shows. An attempt is kept when its trial's identity is unchanged apart from the metric, and
+when its retained predictions reproduce its recorded score; they are then scored again under
+the current metric. Kept attempts name the run that executed them. Everything else is simply
+absent, so the coordinator recovers the derived run like any interrupted one: there is no
+second scheduler or store. Adaptive search needs no invalidation, as it is a function of
+the rescored history.
+
+A person's source is a `CodeRevision` whose parent is the one they started from, stored in the
+same chain as generated revisions. `Lineage` records the original run, what changed and whether
+the test could have been seen.
 
 ## Run lifecycle
 

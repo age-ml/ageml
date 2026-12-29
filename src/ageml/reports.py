@@ -14,6 +14,7 @@ from ageml.domain import (
     EvaluationPlan,
     FinalEvaluation,
     FinalModel,
+    Lineage,
     Partition,
     PipelinePlan,
     Record,
@@ -86,6 +87,7 @@ class RunReport(Record):
     dataset: DatasetSnapshot
     partition: Partition
     environment: Environment
+    lineage: Lineage | None  # set when a revision derived this run from another
     specification: Specification | None
     planning: PlanningReport | None
     generations: tuple[Generation, ...]
@@ -183,6 +185,7 @@ def read_run(directory: Path) -> RunReport:
         dataset=store.load("dataset", DatasetSnapshot),
         partition=split,
         environment=store.load("environment", Environment),
+        lineage=store.find("lineage", Lineage),
         specification=store.find("specification", Specification),
         planning=store.find("planning", PlanningReport),
         generations=tuple(store.find_all("generation", Generation)),

@@ -198,9 +198,9 @@ class Partition(Record):
 
 class CodeRevision(Record):
     source_digest: str
-    origin: Literal["template", "llm"]
+    origin: Literal["template", "llm", "human"]
     generator: str  # the template or prompt that produced it
-    parent: str | None = None  # the revision this one repairs
+    parent: str | None = None  # the revision this one repairs or edits
     request: str | None = None  # the LLM request that wrote it
 
 
@@ -241,10 +241,13 @@ class Prediction(Record):
     probabilities: tuple[float, ...] | None = None
 
 
+type ScoreRole = Literal["validation", "test", "post-hoc-test"]
+
+
 class FoldResult(Record):
     """Trusted scoring of one complete set of held-out predictions."""
 
-    score_role: Literal["validation", "test"] = "validation"
+    score_role: ScoreRole = "validation"
     metric: str
     score: float
     classes: tuple[Label, ...] = ()
@@ -320,3 +323,15 @@ class FinalEvaluation(Record):
     status: Literal["complete", "failed", "interrupted"]
     result: FoldResult | None = None
     failure: Failure | None = None
+
+
+class Lineage(Record):
+    """The run another one was derived from, and what changed between them."""
+
+    run_id: str
+    directory: str
+    plan: str | None = None  # the plan whose source or structure was edited
+    revised_plan: str | None = None  # the plan that replaced it
+    revision: str | None = None  # the source a person wrote
+    metric: str | None = None  # the metric before it changed
+    test_exposed: bool  # whether this revision could follow a look at the test rows

@@ -16,7 +16,7 @@ from ageml.llm import Exchange
 from ageml.resources import FILE_STATE_SCHEMA
 from ageml.search import Proposal
 
-DATABASE_VERSION = 3
+DATABASE_VERSION = 4
 
 type RunState = Literal["running", "complete", "interrupted", "budget-exhausted"]
 type AttemptState = Literal["running", "succeeded", "failed", "cancelled", "abandoned"]
@@ -39,6 +39,7 @@ class AttemptReport(Record):
     finished_at: float | None = None
     failure: Failure | None = None
     result: FoldResult | None = None
+    run: str | None = None  # the run that executed it, when it is reused from another
 
 
 class RunStore:
@@ -117,7 +118,10 @@ class RunStore:
         return name
 
     def get_artifact(self, name: str) -> bytes:
-        content = (self._artifacts / name).read_bytes()
+        try:
+            content = (self._artifacts / name).read_bytes()
+        except FileNotFoundError:
+            raise ValueError(f"artifact {name} of run {self.run_id} is missing") from None
         if digest(content) != name:
             raise ValueError(f"artifact {name} is corrupted")
         return content
@@ -214,9 +218,16 @@ class RunStore:
         return state, reason, elapsed
 
     def admit(
-        self, configuration: Configuration, trials: tuple[TrialSpec, ...], uses: tuple[Record, ...]
+        self,
+        configuration: Configuration,
+        trials: tuple[TrialSpec, ...],
+        uses: tuple[Record, ...],
+        reused: tuple[AttemptReport, ...] = (),
     ) -> None:
-        """Commit a configuration, its complete seed group and the records they refer to."""
+        """Commit a configuration, its complete seed group and the records they refer to.
+
+        A derived run also commits the finished attempts it keeps from an earlier one.
+        """
         owner = configuration.fingerprint
         with self._transaction() as connection:
             connection.executemany(
@@ -230,6 +241,19 @@ class RunStore:
             connection.executemany(
                 "INSERT INTO trials (fingerprint, configuration, payload) VALUES (?, ?, ?)",
                 [(trial.fingerprint, owner, trial.canonical_payload()) for trial in trials],
+            )
+            connection.executemany(
+                "INSERT INTO attempts (attempt_id, trial, fold, state, started_at, finished_at,"
+                " failure, result, run) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                [
+                    (
+                        *(a.attempt_id, a.trial, a.fold, a.state, a.started_at, a.finished_at),
+                        a.failure and a.failure.canonical_payload(),
+                        a.result and a.result.canonical_payload(),
+                        a.run,
+                    )
+                    for a in reused
+                ],
             )
 
     def configurations(self) -> list[Configuration]:
@@ -297,8 +321,8 @@ class RunStore:
     def attempts(self) -> list[AttemptReport]:
         with closing(sqlite3.connect(self._database)) as connection:
             rows = connection.execute(
-                "SELECT attempt_id, trial, fold, state, started_at, finished_at, failure, result"
-                " FROM attempts ORDER BY ordinal"
+                "SELECT attempt_id, trial, fold, state, started_at, finished_at, failure, result,"
+                " run FROM attempts ORDER BY ordinal"
             ).fetchall()
         return [
             AttemptReport(
@@ -310,6 +334,7 @@ class RunStore:
                 finished_at=finished_at,
                 failure=Failure.model_validate_json(failure) if failure else None,
                 result=FoldResult.model_validate_json(result) if result else None,
+                run=run,
             )
             for (
                 attempt_id,
@@ -320,5 +345,6 @@ class RunStore:
                 finished_at,
                 failure,
                 result,
+                run,
             ) in rows
         ]

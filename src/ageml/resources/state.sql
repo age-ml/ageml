@@ -45,7 +45,8 @@ CREATE TABLE attempts (
     started_at REAL NOT NULL,
     finished_at REAL,
     failure TEXT,
-    result TEXT
+    result TEXT,
+    run TEXT  -- the run that executed it, when a revision reuses it
 );
 
 -- One attempt at a time, and one accepted result forever.

@@ -2,7 +2,7 @@
 
 import io
 import platform
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from importlib.metadata import version
 from pathlib import Path
 from threading import Event as Flag
@@ -21,6 +21,7 @@ from ageml.domain import (
     EvaluationPlan,
     Partition,
     PipelinePlan,
+    Record,
     SelectionRecord,
 )
 from ageml.evaluation import partition, snapshot
@@ -30,7 +31,20 @@ from ageml.llm import LLM, Broker, Journal
 from ageml.planning import PlanningReport, enumerate_plans, profile
 from ageml.registry import METRICS
 from ageml.reports import Request, RunReport, read_run
+from ageml.revisions import (
+    FILE_BASE,
+    FILE_PLAN,
+    FILE_SOURCE,
+    Draft,
+    Edit,
+    EditBase,
+    RevisionPreview,
+    current_revision,
+    draft,
+    known_plans,
+)
 from ageml.runtime import (
+    UNTRUSTED,
     Coordinator,
     Event,
     EventKind,
@@ -44,13 +58,17 @@ from ageml.specification import Specification, SpecificationError, data_defects,
 from ageml.store import RunStore
 
 __all__ = [
+    "RevisionPreview",
     "RunReport",
+    "export_pipeline",
     "export_run",
     "finalize",
     "load_run",
     "plan",
+    "preview_revision",
     "read_csv",
     "resume",
+    "revise",
     "run",
     "run_plan",
 ]
@@ -216,6 +234,102 @@ def export_run(directory: Path, file: Path) -> None:
     file.write_text(read_run(Path(directory)).model_dump_json(indent=2), encoding="utf-8")
 
 
+def export_pipeline(directory: Path, destination: Path, plan: str | None = None) -> None:
+    """Write one pipeline's source and plan to a new folder, for a person to edit.
+
+    Without a plan's fingerprint, it is the pipeline of the best configuration.
+    """
+    report = read_run(Path(directory))
+    if plan is None:
+        if report.best is None:
+            raise ValueError("the run has no best configuration; name a plan to export")
+        plan = report.best.configuration.plan
+    if (found := known_plans(report).get(plan)) is None:
+        raise ValueError(f"run {report.run_id} has no plan {plan}")
+    destination.mkdir(parents=True)
+    contents = {
+        FILE_SOURCE: current_revision(report, found).source,
+        FILE_PLAN: found.model_dump_json(indent=2),
+        FILE_BASE: EditBase(run_id=report.run_id, plan=plan).model_dump_json(indent=2),
+    }
+    for name, content in contents.items():
+        (destination / name).write_text(content, encoding="utf-8")
+
+
+def preview_revision(
+    directory: Path,
+    *,
+    edit: Path | None = None,
+    metric: str | None = None,
+    backend: Backend | None = None,
+) -> RevisionPreview:
+    """Say what `revise` would keep and run again, without creating or running anything."""
+    return _draft(directory, edit, metric, backend)[1].preview
+
+
+def revise(
+    directory: Path,
+    *,
+    edit: Path | None = None,
+    metric: str | None = None,
+    runs_dir: Path | None = None,
+    backend: Backend | None = None,
+    broker: Broker | None = None,
+    observer: Observer | None = None,
+    cancel: Flag | None = None,
+    finalize: bool = True,
+) -> RunReport:
+    """Derive a run from an edited pipeline, another metric or both, reusing unaffected work.
+
+    `edit` is a folder written by `export_pipeline`. The original run is never changed.
+    """
+    source, drafted, environment = _draft(directory, edit, metric, backend)
+    broker = _admitted(drafted.request, backend, broker)
+    records = {
+        "request": drafted.request,
+        "dataset": source.load("dataset", DatasetSnapshot),
+        "partition": source.load("partition", Partition),
+        "environment": environment,
+        "lineage": drafted.lineage,
+        "specification": drafted.specification,
+        "planning": drafted.planning,
+        **{f"generation/{g.plan}": g for g in drafted.generations},
+    }
+    content = source.get_artifact(source.load("data", DataArtifact).digest)
+    store = _store(runs_dir or source.directory.parent, content, records)
+    for exchange in source.exchanges():
+        store.add_exchange(exchange)
+    for proposal in drafted.proposals:
+        store.add_proposal(proposal)
+    for item in drafted.admissions:
+        store.put_artifact(item.current.source.encode())
+        uses = (item.plan, item.current.revision, item.current.verification)
+        store.admit(item.configuration, item.trials, uses, item.attempts)
+    return _execute(store, backend, observer, cancel, finalize, broker)
+
+
+def _draft(
+    directory: Path, edit: Path | None, metric: str | None, backend: Backend | None
+) -> tuple[RunStore, Draft, Environment]:
+    store = RunStore.open(Path(directory))
+    with store.exclusive():
+        report = read_run(store.directory)
+        target = _retained_data(store)[report.request.columns.target]
+    environment = _environment(report.environment.threads, backend)
+    changes = Edit.read(edit) if edit is not None else None
+    drafted = draft(report, target, environment, edit=changes, metric=metric)
+    if not drafted.trusted and environment.image is None:
+        raise ValueError(UNTRUSTED)
+    return store, drafted, environment
+
+
+def _retained_data(store: RunStore) -> pd.DataFrame:
+    # The digest check makes this pickle one that AGE-ML wrote.
+    content = store.get_artifact(store.load("data", DataArtifact).digest)
+    data: pd.DataFrame = pd.read_pickle(io.BytesIO(content))
+    return data
+
+
 def _environment(threads: int, backend: Backend | None) -> Environment:
     return Environment(
         python=platform.python_version(),
@@ -229,7 +343,7 @@ def _environment(threads: int, backend: Backend | None) -> Environment:
 def _admitted(request: Request, backend: Backend | None, broker: Broker | None) -> Broker | None:
     """Refuse unisolated LLM source, and pair a run only with the endpoint it declares."""
     if request.generation.source == "llm" and (backend is None or backend.image is None):
-        raise ValueError("source written by an LLM runs only in a container; pass a backend")
+        raise ValueError(UNTRUSTED)
     return _paired(request.llm, broker)
 
 
@@ -254,18 +368,21 @@ def _create(
     dataset = snapshot(data, request.columns)
     buffer = io.BytesIO()
     data.reset_index(drop=True).to_pickle(buffer)
-    store = RunStore.create(Path(runs_dir))
-    content = store.put_artifact(buffer.getvalue())
     records = {
         "request": request,
         "dataset": dataset,
         "partition": split,
         "environment": _environment(request.execution.threads, backend),
-        "data": DataArtifact(digest=content),
         "specification": specification,
         "planning": planning,
     }
-    store.commit({role: record for role, record in records.items() if record is not None})
+    return _store(Path(runs_dir), buffer.getvalue(), records)
+
+
+def _store(runs_dir: Path, data: bytes, records: Mapping[str, Record | None]) -> RunStore:
+    store = RunStore.create(runs_dir)
+    retained = {"data": DataArtifact(digest=store.put_artifact(data)), **records}
+    store.commit({role: record for role, record in retained.items() if record is not None})
     return store
 
 
@@ -294,16 +411,14 @@ def _execute(
     broker = _admitted(request, backend, broker)
     planning = store.find("planning", PlanningReport)
     split = store.load("partition", Partition)
-    # The digest check makes this pickle one that this run wrote.
-    content = store.get_artifact(store.load("data", DataArtifact).digest)
-    identities = Identities(
-        dataset=store.load("dataset", DatasetSnapshot).fingerprint,
-        evaluation=request.evaluation.fingerprint,
-        partition=split.fingerprint,
-        environment=store.load("environment", Environment).fingerprint,
+    identities = Identities.of(
+        request,
+        store.load("dataset", DatasetSnapshot),
+        split,
+        store.load("environment", Environment),
     )
     search = _search(request, planning, store.proposals())
-    data = pd.read_pickle(io.BytesIO(content))
+    data = _retained_data(store)
     backend = backend or LocalBackend(request.execution.threads)
     cancel = cancel or Flag()
 

@@ -164,3 +164,34 @@ only the last is retried, up to `max_attempts`.
 
 `ageml resume RUN_DIRECTORY` continues an interrupted run in the same environment without
 repeating committed work.
+
+## Revisions
+
+~~~bash
+ageml export RUN_DIRECTORY edit/          # pipeline.py, plan.json and base.json
+ageml revise RUN_DIRECTORY --edit edit/ --image IMAGE --preview
+ageml revise RUN_DIRECTORY --edit edit/ --image IMAGE
+ageml revise RUN_DIRECTORY --metric f1_macro
+~~~
+
+`revise` never changes the original run. It derives another one that keeps every fit the
+change cannot affect, runs the rest within the same budget, and selects and finalizes again.
+`--preview` shows how many fits are kept and why others are not, and runs nothing.
+
+- **Source.** Edit `pipeline.py`. It passes the same verification as any other source, so code
+  the verifier cannot read, such as a helper function, is refused. Edited source runs only in a
+  container.
+- **Structure or domains.** Edit `plan.json` too, so that it says what the source does. A
+  revised plan may use any registered component, but must satisfy the hard constraints. It
+  replaces the exported plan and is searched afresh.
+- **Metric.** Retained predictions are scored again without fitting. `log_loss` and `roc_auc`
+  need probabilities, which are kept only by runs that used such a metric; otherwise every
+  fit is repeated.
+
+A fit is kept only in the same environment, image included. To edit source later without
+repeating everything, use `--image` from the first run.
+
+If the original run, or one it derives from, had opened the test partition when the revision
+was made, the new test score is labelled `post-hoc-test`: whoever revised could have seen it, so
+it is not independent evidence. AGE-ML cannot tell what happened later or in sibling runs:
+finalize only one of them, or confirm on fresh data.
