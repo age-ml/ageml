@@ -25,7 +25,7 @@ from ageml.domain import (
     Record,
     SelectionRecord,
 )
-from ageml.evaluation import partition, snapshot
+from ageml.evaluation import partition, reference, snapshot
 from ageml.finalization import Finalizer
 from ageml.judgments import assess, resolve
 from ageml.llm import LLM, Broker, Journal
@@ -440,7 +440,8 @@ def _draft(
     store = RunStore.open(Path(directory))
     with store.exclusive():
         report = read_run(store.directory)
-        target = _retained_data(store)[report.request.columns.target]
+        request = report.request
+        target = reference(_retained_data(store), request.columns, request.task, report.partition)
     environment = _environment(report.environment.threads, backend)
     changes = Edit.read(edit) if edit is not None else None
     drafted = draft(report, target, environment, edit=changes, metric=metric)

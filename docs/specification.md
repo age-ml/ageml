@@ -8,7 +8,7 @@ packaged examples in `src/ageml/resources/examples` are validated by the test su
 |---|---|
 | `version` | The integer 1 |
 | `name` | Optional; groups the runs of one study in MLflow. `ageml run` uses the data file's name |
-| `task` | `classification` or `regression` |
+| `task` | `classification`, `regression` or [`clustering`](#clustering) |
 | `columns` | Column roles; every data column must be declared |
 | `evaluation` | `metric`, `split_seed`, `test_fraction`, `folds`, `validation_fraction` |
 | `budget` | `trials`, `fits`, `max_time`, `plans`, `max_planning_time` |
@@ -99,6 +99,14 @@ These are the registered components; each parameter not listed keeps the library
 | `k_neighbors_classifier@1` | `k_neighbors_regressor@1` | rejects | `n_neighbors`, `weights` |
 | `mlp_classifier@1` | `mlp_regressor@1` | rejects | `hidden_layer_sizes`, `alpha`, `max_iter` |
 
+| Clusterer | Missing values | Parameters |
+|---|---|---|
+| `k_means@1` | rejects | `n_clusters`, `init`, `n_init` |
+| `mini_batch_k_means@1` | rejects | `n_clusters`, `batch_size`, `n_init` |
+| `bisecting_k_means@1` | rejects | `n_clusters`, `bisecting_strategy` |
+| `birch@1` | rejects | `n_clusters`, `threshold`, `branching_factor` |
+| `gaussian_mixture@1` | rejects | `n_components` (2 if undeclared), `covariance_type`, `reg_covar` |
+
 Two rules follow from these capabilities and need no declaration:
 
 - If a numeric column has missing values in the development rows, a plan must impute before
@@ -107,8 +115,8 @@ Two rules follow from these capabilities and need no declaration:
   foreseen, so keep an imputer if new data may have them.
 - `svc@1` gives no probabilities, so it cannot be a candidate under `roc_auc` or `log_loss`.
 
-`default-classification.yaml` and `default-regression.yaml`, among the packaged examples, offer
-this whole catalog with sensible domains and constraints. To start from one:
+`default-classification.yaml`, `default-regression.yaml` and `default-clustering.yaml`, among the
+packaged examples, offer this whole catalog with sensible domains and constraints. To start from one:
 
 ~~~bash
 python -c "from ageml.resources import DIR_EXAMPLES; print((DIR_EXAMPLES / 'default-classification.yaml').read_text())" > specification.yaml
@@ -191,13 +199,31 @@ are rejected before a run exists.
 
 A trial's score is the mean over all folds and a configuration's is the mean over all
 estimator seeds. If any is missing there is no score. Metrics: `accuracy`,
-`balanced_accuracy`, `f1_macro`, `roc_auc`, `log_loss`, `r2`, `rmse`, `mae`.
+`balanced_accuracy`, `f1_macro`, `roc_auc`, `log_loss`, `r2`, `rmse`, `mae`, and for clustering
+`silhouette`, `calinski_harabasz` and `davies_bouldin` (lower is better).
 
 After the search, the best configuration (the earliest admitted on ties) is frozen, refitted
 on all development rows with `seeds.final` (by default the first estimator seed) and tested
 once. A failed refit prevents testing, a failed test never promotes another configuration,
 and a test interrupted without a durable outcome is recorded as such, not repeated.
 `--search-only` stops before this; `ageml finalize RUN_DIRECTORY` does it later.
+
+## Clustering
+
+`task: clustering` takes no `columns.target`; list a column of known groups as `ignored`. All else
+works as for the other tasks: clusters are fitted on training rows and must then label validation
+rows and, for the winner, test rows. Methods that cannot label new rows, such as DBSCAN and
+agglomerative clustering, are therefore not in the catalog.
+
+Pipelines scale and encode data differently, so scores in their own spaces could not be compared.
+Every clustering is instead scored in one space, computed from the development rows: numeric
+columns are imputed with the median and standardized, and rows with different categories are one
+unit apart. Preprocessing helps only if it leads to groups that are compact and separate there.
+A validation fold where every row falls in one cluster has no score, so its configuration fails.
+`silhouette` uses at most 10,000 rows of a fold, always the same ones.
+
+These scores measure shape, not meaning: `silhouette` often prefers few, coarse clusters. Bound
+`n_clusters` by what you can use.
 
 ## Search
 

@@ -63,6 +63,7 @@ KERNEL = {
     "gamma": Literal["scale", "auto"] | PositiveFloat,
 }
 NEIGHBORS = {"n_neighbors": Positive, "weights": Literal["uniform", "distance"]}
+CLUSTERS = Annotated[int, Ge(2)]
 MLP = {
     "hidden_layer_sizes": tuple[Positive, ...],
     "alpha": NonNegativeFloat,
@@ -244,6 +245,54 @@ COMPONENTS = {
             seed_parameter="random_state",
             missing="rejects",
         ),
+        # Only clusterers that can assign rows they were not fitted on.
+        Component(
+            "k_means@1",
+            "sklearn.cluster.KMeans",
+            {"n_clusters": CLUSTERS, "init": Literal["k-means++", "random"], "n_init": Positive},
+            estimates="clustering",
+            seed_parameter="random_state",
+            missing="rejects",
+        ),
+        Component(
+            "mini_batch_k_means@1",
+            "sklearn.cluster.MiniBatchKMeans",
+            {"n_clusters": CLUSTERS, "batch_size": Positive, "n_init": Positive},
+            estimates="clustering",
+            seed_parameter="random_state",
+            missing="rejects",
+        ),
+        Component(
+            "bisecting_k_means@1",
+            "sklearn.cluster.BisectingKMeans",
+            {
+                "n_clusters": CLUSTERS,
+                "bisecting_strategy": Literal["biggest_inertia", "largest_cluster"],
+            },
+            estimates="clustering",
+            seed_parameter="random_state",
+            missing="rejects",
+        ),
+        Component(
+            "birch@1",
+            "sklearn.cluster.Birch",
+            {"n_clusters": CLUSTERS, "threshold": PositiveFloat, "branching_factor": CLUSTERS},
+            estimates="clustering",
+            missing="rejects",
+        ),
+        Component(
+            "gaussian_mixture@1",
+            "sklearn.mixture.GaussianMixture",
+            {
+                "n_components": CLUSTERS,
+                "covariance_type": Literal["full", "tied", "diag", "spherical"],
+                "reg_covar": NonNegativeFloat,
+            },
+            defaults={"n_components": 2},  # the library's single component is no clustering
+            estimates="clustering",
+            seed_parameter="random_state",
+            missing="rejects",
+        ),
     )
 }
 
@@ -264,6 +313,9 @@ METRICS = {
     "r2": Metric("regression", True),
     "rmse": Metric("regression", False),
     "mae": Metric("regression", False),
+    "silhouette": Metric("clustering", True),
+    "calinski_harabasz": Metric("clustering", True),
+    "davies_bouldin": Metric("clustering", False),
 }
 
 

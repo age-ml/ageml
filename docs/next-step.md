@@ -2,7 +2,9 @@
 
 S1-S9 of the [complete roadmap](reimplementation-plan.md) are in place, and so is S10's
 [catalog](specification.md#catalog) with its default profiles, [MLflow view](api.md#mlflow),
-[API reference](api.md) and [migration guide](migration.md). S10 still needs the benchmarks
+[API reference](api.md) and [migration guide](migration.md).
+[Settings](specification.md#settings) from options and environment, repeated experiments and
+[clustering](specification.md#clustering) go beyond the original plan. S10 still needs the benchmarks
 consumer with its bridge campaign, and the release itself.
 
 Left open by S7: the Gemini adapter follows Google's documentation but has never met the real

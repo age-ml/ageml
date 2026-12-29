@@ -36,6 +36,9 @@ print(result.final_evaluation)  # one independent test of the frozen, refitted w
 assert load_run(result.directory) == result
 ~~~
 
+For clustering, set `task: clustering` and declare no target; there is a default profile for each
+task.
+
 See the [specification reference](docs/specification.md), the [API reference](docs/api.md), the
 packaged [examples](src/ageml/resources/examples) and, for users of version 5, the
 [migration guide](docs/migration.md). Extras: `age-ml[tpe]` for adaptive search and

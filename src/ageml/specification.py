@@ -245,6 +245,7 @@ def _path(location: tuple[int | str, ...]) -> str:
 
 
 def _defects(spec: Specification) -> Iterator[Issue]:
+    yield from _target_defects(spec.task, spec.columns)
     yield from _column_defects(spec.columns)
     if spec.generation.source == "llm" and spec.llm is None:
         yield Issue(path="llm", message="generation by an LLM needs llm.model")
@@ -357,10 +358,18 @@ def _rule_defects(spec: Specification) -> Iterator[Issue]:
                     yield Issue(path=f"{path}.when.data.{name}", message=message)
 
 
+def _target_defects(task: Task, columns: ColumnRoles) -> Iterator[Issue]:
+    if task == "clustering" and columns.target is not None:
+        message = "clustering has no target; list a column of known groups as ignored"
+        yield Issue(path="columns.target", message=message)
+    elif task != "clustering" and columns.target is None:
+        yield Issue(path="columns.target", message=f"{task} needs a target column")
+
+
 def _column_defects(columns: ColumnRoles) -> Iterator[Issue]:
     if not columns.features:
         yield Issue(path="columns", message="declare at least one feature column")
-    owners = {columns.target: "target"}
+    owners = {} if columns.target is None else {columns.target: "target"}
     for role in ("group", "time", "sample_weight"):
         name = getattr(columns, role)
         if name is not None and owners.setdefault(name, role) != role:
@@ -434,10 +443,11 @@ def preflight(spec: Specification, data: pd.DataFrame) -> None:
 
 
 def data_defects(task: Task, columns: ColumnRoles, data: pd.DataFrame) -> Iterator[Issue]:
+    yield from _target_defects(task, columns)
     for role in ("sample_weight", "sensitive"):
         if getattr(columns, role):
             yield Issue(path=f"columns.{role}", message="this role is not supported yet")
-    located = {"columns.target": columns.target}
+    located = {} if columns.target is None else {"columns.target": columns.target}
     for role in ("numeric", "categorical", "ignored"):
         located |= {f"columns.{role}.{i}": n for i, n in enumerate(getattr(columns, role))}
     for role in ("group", "time", "sample_weight"):
@@ -455,7 +465,7 @@ def data_defects(task: Task, columns: ColumnRoles, data: pd.DataFrame) -> Iterat
             yield Issue(path=path, message=f"column {name!r} is not in the data")
         elif path.startswith("columns.numeric") and not _is_numeric(data[name]):
             yield Issue(path=path, message=f"column {name!r} is not numeric")
-    if columns.target in present:
+    if columns.target is not None and columns.target in present:
         target = data[columns.target]
         if target.isna().any():
             yield Issue(path="columns.target", message="the target has missing values")

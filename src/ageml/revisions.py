@@ -8,8 +8,6 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-import pandas as pd
-
 from ageml.compilation import render, unhandled_missing, validate_plan
 from ageml.domain import (
     CodeRevision,
@@ -25,7 +23,7 @@ from ageml.domain import (
     TrialSpec,
     digest,
 )
-from ageml.evaluation import judge_output
+from ageml.evaluation import Reference, judge_output
 from ageml.generation import GeneratedRevision, Generation
 from ageml.judgments import resolve
 from ageml.planning import Choice, PlannedPipeline, PlanningReport, RuleOutcome
@@ -152,7 +150,7 @@ def known_plans(report: RunReport) -> dict[str, PipelinePlan]:
 
 def draft(
     report: RunReport,
-    target: pd.Series,
+    target: Reference,
     environment: Environment,
     *,
     edit: Edit | None = None,
@@ -300,7 +298,7 @@ def _retain(
     trials: Sequence[TrialSpec],
     earlier: Sequence[TrialReport],
     request: Request,
-    target: pd.Series,
+    target: Reference,
 ) -> tuple[tuple[AttemptReport, ...], Rework]:
     """Keep the attempts a new trial would have made itself, rescored under the new metric."""
     kept: list[AttemptReport] = []
@@ -338,7 +336,7 @@ def _retain(
 
 
 def _rescore(
-    report: RunReport, attempt: AttemptReport, metric: str, target: pd.Series
+    report: RunReport, attempt: AttemptReport, metric: str, target: Reference
 ) -> FoldResult | str | None:
     """Score retained predictions again, or say why they must be computed again."""
     previous = report.request.evaluation.metric

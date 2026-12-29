@@ -119,8 +119,10 @@ def execute(workspace: Path) -> Outcome:
         if job.mode == "predict":
             estimator = pickle.loads((workspace / FILE_MODEL).read_bytes())
         else:
+            labels = workspace / "labels.pkl"  # absent for clustering
             estimator.fit(
-                pd.read_pickle(workspace / "train.pkl"), pd.read_pickle(workspace / "labels.pkl")
+                pd.read_pickle(workspace / "train.pkl"),
+                pd.read_pickle(labels) if labels.exists() else None,
             )
         if job.mode == "refit":
             (workspace / FILE_MODEL).write_bytes(pickle.dumps(estimator))

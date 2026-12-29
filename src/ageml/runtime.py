@@ -27,7 +27,7 @@ from ageml.domain import (
     Success,
     TrialSpec,
 )
-from ageml.evaluation import aggregate, judge_output
+from ageml.evaluation import aggregate, judge_output, reference
 from ageml.generation import Generation, generate
 from ageml.llm import Broker, Journal
 from ageml.registry import METRICS
@@ -164,7 +164,7 @@ class Coordinator:
         # Positions identify rows, whatever index labels the caller used.
         positional = data.reset_index(drop=True)
         self.features = positional[list(columns.features)]
-        self.target = positional[columns.target]
+        self.target = reference(positional, columns, request.task, partition)
         self.queue: deque[Task] = deque()
         self.active: dict[Future[Outcome], tuple[str, Task]] = {}
         self.generating: dict[Future[Generation], str] = {}
@@ -353,7 +353,7 @@ class Coordinator:
         ).write(
             workspace,
             train=self.features.iloc[train],
-            labels=self.target.iloc[train],
+            labels=self.target.iloc[train] if isinstance(self.target, pd.Series) else None,
             features=self.features.iloc[list(fold.validation)],
         )
         seconds = self.request.execution.max_fit_time

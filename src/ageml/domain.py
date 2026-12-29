@@ -13,7 +13,7 @@ from ageml import defaults
 SCHEMA_VERSION = 1
 
 type Value = bool | int | float | str | tuple[Value, ...] | None
-type Task = Literal["classification", "regression"]
+type Task = Literal["classification", "regression", "clustering"]
 type Label = bool | int | float | str
 type ColumnKind = Literal["numeric", "categorical"]
 
@@ -152,7 +152,7 @@ class PipelinePlan(Record):
 
 
 class ColumnRoles(Record):
-    target: str
+    target: str | None = None  # clustering has none
     numeric: tuple[str, ...] = ()
     categorical: tuple[str, ...] = ()
     ignored: tuple[str, ...] = ()

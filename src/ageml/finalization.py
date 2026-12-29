@@ -27,7 +27,7 @@ from ageml.domain import (
     SelectionRecord,
     TestAccess,
 )
-from ageml.evaluation import judge_output
+from ageml.evaluation import judge_output, reference
 from ageml.registry import METRICS
 from ageml.reports import ConfigurationReport, Request, best_configuration, fold_status
 from ageml.store import RunStore
@@ -76,7 +76,7 @@ class Finalizer:
         self.backend, self.cancel, self.emit = backend, cancel, emit
         positional = data.reset_index(drop=True)
         self.features = positional[list(request.columns.features)]
-        self.target = positional[request.columns.target]
+        self.target = reference(positional, request.columns, request.task, partition)
 
     def run(self, configurations: Sequence[ConfigurationReport]) -> None:
         selection = self.store.find("selection", SelectionRecord)
@@ -122,7 +122,8 @@ class Finalizer:
             attempt_id = self.store.start(subject, fold=0)
             workspace = self.store.workspace(attempt_id)
             job = self._job(selection, "refit")
-            job.write(workspace, train=self.features.iloc[rows], labels=self.target.iloc[rows])
+            labels = self.target.iloc[rows] if isinstance(self.target, pd.Series) else None
+            job.write(workspace, train=self.features.iloc[rows], labels=labels)
             outcome = self.backend.execute(
                 workspace, self.request.execution.max_fit_time, self.cancel
             )
