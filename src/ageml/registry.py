@@ -86,6 +86,8 @@ COMPONENTS = {
             "iterative_imputer@1",
             "sklearn.impute.IterativeImputer",
             {"max_iter": Positive, "tol": PositiveFloat},
+            # Otherwise it also models every column without gaps, which takes minutes on wide data.
+            fixed={"skip_complete": True},
             seed_parameter="random_state",
             missing="removes",
         ),
@@ -166,7 +168,7 @@ COMPONENTS = {
         ),
         Component(
             "select_k_best_regression@1",
-            "ageml.features.SelectKBestRegression",
+            "ageml.estimators.SelectKBestRegression",
             {"k": Positive},
             task="regression",
             missing="rejects",
@@ -318,7 +320,7 @@ COMPONENTS = {
         ),
         Component(
             "svr@1",
-            "sklearn.svm.SVR",
+            "ageml.estimators.StandardizedTargetSVR",
             KERNEL | {"epsilon": NonNegativeFloat},
             estimates="regression",
             missing="rejects",
@@ -332,7 +334,7 @@ COMPONENTS = {
         ),
         Component(
             "mlp_regressor@1",
-            "sklearn.neural_network.MLPRegressor",
+            "ageml.estimators.StandardizedTargetMLPRegressor",
             MLP,
             estimates="regression",
             seed_parameter="random_state",

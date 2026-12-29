@@ -116,6 +116,10 @@ They need `age-ml[imbalance]` and belong in a stage of their own, outside routes
 | `k_neighbors_classifier@1` | `k_neighbors_regressor@1` | rejects | `n_neighbors`, `weights` |
 | `mlp_classifier@1` | `mlp_regressor@1` | rejects | `hidden_layer_sizes`, `alpha`, `max_iter` |
 
+`svr@1` and `mlp_regressor@1` learn the target in units of its standard deviation, which is also the
+unit of `epsilon`, and predict it in its own. `iterative_imputer@1` models only the columns that had
+gaps in training; gaps that first appear in others get their mean.
+
 | Clusterer | Missing values | Parameters |
 |---|---|---|
 | `k_means@1` | rejects | `n_clusters`, `init`, `n_init` |
