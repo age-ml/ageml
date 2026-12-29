@@ -145,17 +145,23 @@ def assign_seeds(plan: PipelinePlan, estimator_seed: int) -> tuple[Binding, ...]
 
 def render(plan: PipelinePlan) -> tuple[str, CodeRevision]:
     """Render the reviewed, data-free factory of a plan."""
-    used = [component(node.candidate_id) for node in plan.walk()]
-    template = Environment(
-        undefined=StrictUndefined, trim_blocks=True, lstrip_blocks=True, keep_trailing_newline=True
-    ).from_string(FILE_PIPELINE_TEMPLATE.read_text(encoding="utf-8"))
-    source = template.render(
-        imports=sorted({(item.module, item.name) for item in used}),
-        nodes=plan.nodes,
-        component=component,
-        repr=repr,
-    )
+    source = fill(plan)
     revision = CodeRevision(
         source_digest=digest(source.encode()), origin="template", generator=TEMPLATE_ID
     )
     return source, revision
+
+
+def fill(plan: PipelinePlan, expressions: Mapping[str, str] | None = None) -> str:
+    """The factory template of a plan, with the given expression in place of each step's own."""
+    used = [component(node.candidate_id) for node in plan.walk()]
+    template = Environment(
+        undefined=StrictUndefined, trim_blocks=True, lstrip_blocks=True, keep_trailing_newline=True
+    ).from_string(FILE_PIPELINE_TEMPLATE.read_text(encoding="utf-8"))
+    return template.render(
+        imports=sorted({(item.module, item.name) for item in used}),
+        nodes=plan.nodes,
+        expressions=expressions,
+        component=component,
+        repr=repr,
+    )

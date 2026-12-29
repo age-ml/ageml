@@ -20,6 +20,8 @@ ColumnTransformer(
 {% endfor %}
 {{ pad }}    ]
 {{ pad }})
+{%- elif expressions %}
+{{ expressions[node.node_id] }}
 {%- else %}
 {%- set item = component(node.candidate_id) -%}
 {{ item.name }}({% for name, value in item.fixed.items() %}{{ name }}={{ repr(value) }}, {% endfor %}**context.arguments({{ repr(node.node_id) }}))

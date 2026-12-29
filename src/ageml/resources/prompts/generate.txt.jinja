@@ -1,39 +1,26 @@
-Write the Python source of a scikit-learn pipeline factory that realizes a fixed plan.
+Complete a scikit-learn pipeline factory. Everything is written except the construction of each
+step, marked `<<step id>>`:
 
-Plan, as JSON. Steps run in the listed order. A step with routes is a ColumnTransformer:
-{{ plan }}
+{{ stub }}
+For each step, write the one Python expression that replaces its mark. The steps, as JSON:
+{{ steps }}
 
 Rules, checked by a program:
-- Import only these names, each with `from module import name`:
-{% for path in imports %}
-  - {{ path }}
-{% endfor %}
-- Define exactly one function, `def build_pipeline(context):`, and no other top-level code.
-- End it by returning `Pipeline([("step id", component), ...])`, using every step id of the
-  plan, in order, as a literal string.
-- Construct each component as `Class(<fixed arguments>, **context.arguments("step id"))`. Copy
-  the fixed arguments of the step exactly as the plan writes them, and add no others.
-- Construct a step with routes as `ColumnTransformer([("route id", transformer, columns), ...])`.
-  Each transformer is a nested `Pipeline([...])` of the route's steps, or the string
-  "passthrough" if the route has none. Each columns value is `context.columns("numeric")` or
-  `context.columns("categorical")`, as the route declares.
-- Every entry is a tuple, at every depth. For example, a route "r" with steps "a" and "b" is
-  `("r", Pipeline([("a", A(**context.arguments("a"))), ("b", B(**context.arguments("b")))]),
-  context.columns("numeric"))`.
-- Give Pipeline and ColumnTransformer no other arguments.
-- Local variables may be assigned once. Use no loops, conditions, comprehensions, helper
-  functions or other calls.
-- Never fit anything and never access data.
+- Construct exactly the class given for the step, by its bare name. It is already imported.
+- Copy the step's fixed arguments exactly, add no others, and end with
+  `**context.arguments("step id")`, using that step's own id. For example, a step "scale" of
+  class Scaler with fixed arguments copy=True is `Scaler(copy=True, **context.arguments("scale"))`.
+- Write no imports, assignments, comments or other calls.
 {% if source is not none %}
 
-Your previous source was rejected:
+Your previous expressions gave this source, which was rejected:
 {{ source }}
 
 Diagnostics:
 {% for finding in findings %}
 - {{ finding }}
 {% endfor %}
-Correct every problem and return the complete source.
+Correct every problem and answer for all steps again.
 {% endif %}
 
-Answer with a JSON object whose "source" field holds the complete Python source.
+Answer with a JSON object that maps every step id to its expression.
