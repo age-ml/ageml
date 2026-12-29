@@ -1,5 +1,6 @@
 """S10 acceptance: every shipped candidate, parameter domain and capability is real."""
 
+import sys
 import warnings
 from pathlib import Path
 from typing import Any
@@ -26,8 +27,9 @@ TREE: Values = {
     "max_depth": ([None, 1, 5], [0, 2.0]),
     "min_samples_leaf": ([1, 3], [0, 0.1]),
 }
+SPLITTING: Values = {**TREE, "min_samples_split": ([2, 5], [1])}
 FOREST: Values = {
-    **TREE,
+    **SPLITTING,
     "n_estimators": ([1, 5], [0]),
     "max_features": (["sqrt", "log2", 0.5, 1.0, None], ["auto", 0.0, 1.5]),
 }
@@ -69,8 +71,24 @@ VALUES: dict[str, Values] = {
     },
     "one_hot_encoder@1": {"min_frequency": ([None, 1, 3], [0])},
     "ordinal_encoder@1": {},
+    "power_transformer@1": {"standardize": ([True, False], [0])},
+    "k_bins_discretizer@1": {
+        "n_bins": ([2, 10], [1]),
+        "encode": (["ordinal", "onehot-dense"], ["onehot"]),
+        "strategy": (["uniform", "quantile", "kmeans"], ["other"]),
+    },
+    "binarizer@1": {"threshold": ([0.0, 0.5], ["0"])},
+    "select_k_best_classification@1": {"k": ([1, 2, 10], [0])},
+    "select_k_best_regression@1": {"k": ([1, 2, 10], [0])},
+    "pca@1": {"n_components": ([None, 1, 0.95], [0, 1.5]), "whiten": ([True, False], [0])},
+    "smote@1": {"k_neighbors": ([1, 5], [0])},
+    "near_miss@1": {"version": ([1, 2], [0, 3]), "n_neighbors": ([1, 3], [0])},
+    "gaussian_naive_bayes@1": {"var_smoothing": ([1e-9, 0.1], [-1.0])},
+    "ada_boost_classifier@1": {"n_estimators": ([5], [0]), "learning_rate": ([0.1], [0.0])},
+    "linear_regression@1": {},
+    "lasso@1": {"alpha": ([0.01, 1.0], [0.0]), "max_iter": ([1000], [0])},
     "logistic_regression@1": {"alpha": ([0.1, 1.0], [0.0]), "max_iter": ([50], [0])},
-    "decision_tree_classifier@1": TREE,
+    "decision_tree_classifier@1": SPLITTING,
     "random_forest_classifier@1": FOREST,
     "hist_gradient_boosting_classifier@1": BOOSTING,
     "svc@1": KERNEL,
@@ -82,7 +100,7 @@ VALUES: dict[str, Values] = {
         "l1_ratio": ([0.0, 0.5, 1.0], [1.5]),
         "max_iter": ([1000], [0]),
     },
-    "decision_tree_regressor@1": TREE,
+    "decision_tree_regressor@1": SPLITTING,
     "random_forest_regressor@1": FOREST,
     "hist_gradient_boosting_regressor@1": BOOSTING,
     "svr@1": {**KERNEL, "epsilon": ([0.0, 0.1], [-0.1])},
@@ -114,7 +132,8 @@ VALUES: dict[str, Values] = {
     },
 }
 MODELS = [name for name, item in COMPONENTS.items() if item.estimates]
-TRANSFORMERS = [name for name in VALUES if name not in MODELS]
+SAMPLERS = [name for name, item in COMPONENTS.items() if item.resamples]
+TRANSFORMERS = [name for name in VALUES if name not in MODELS + SAMPLERS]
 
 
 def test_the_table_covers_the_whole_catalog() -> None:
@@ -141,7 +160,8 @@ def fixture(item: Component, missing: bool = False) -> tuple[pd.DataFrame, pd.Se
     if missing:
         data.loc[::7, "a"] = None
     signal = rng.normal(size=40)
-    target = signal if item.estimates == "regression" else np.where(signal > 0, "yes", "no")
+    numeric = "regression" in (item.estimates, item.task)
+    target = signal if numeric else np.where(signal > 0.4, "yes", "no")
     return data, pd.Series(target)
 
 
@@ -149,7 +169,7 @@ def construct(name: str, values: dict[str, Any]) -> Any:
     """The component alone, through the plan, template, verifier and binding check."""
     # Only the shape of the plan matters here, so it may lack an estimator.
     plan = PipelinePlan(
-        task=COMPONENTS[name].estimates or "classification",
+        task=COMPONENTS[name].estimates or COMPONENTS[name].task or "classification",
         nodes=(PlanNode(node_id="only", candidate_id=name),),
     )
     source, _ = render(plan)
@@ -173,6 +193,10 @@ def use(name: str, values: dict[str, Any], missing: bool = False) -> np.ndarray:
     # Parallel tests would otherwise fight over cores, as each fit takes all of them.
     with threadpool_limits(1), warnings.catch_warnings():
         warnings.simplefilter("ignore")  # tiny fits need not converge
+        if name in SAMPLERS:
+            rows, labels = built.steps[0][1].fit_resample(data, target)
+            assert labels.value_counts().nunique() == 1  # balanced
+            return np.asarray(rows)
         built.fit(data, target)
         output = built.predict(data) if name in MODELS else built.transform(data)
         if COMPONENTS[name].probabilities and COMPONENTS[name].estimates == "classification":
@@ -203,7 +227,7 @@ def test_declared_handling_of_missing_values_is_true(name: str) -> None:
             use(name, {}, missing=True)
         return
     output = use(name, {}, missing=True)
-    if name in TRANSFORMERS:
+    if name in TRANSFORMERS + SAMPLERS:
         assert pd.isna(output).any() == (handling == "keeps")
 
 
@@ -247,9 +271,19 @@ def table(task: str) -> pd.DataFrame:
 def test_default_profile_offers_the_catalog_and_runs(task: str, tmp_path: Path) -> None:
     spec = load_specification(DIR_EXAMPLES / f"default-{task}.yaml")
     offered = {candidate.use for candidate in spec.pipeline[-1].candidates}
-    assert offered == {name for name in MODELS if COMPONENTS[name].estimates == task}
+    left_out = {
+        "gaussian_naive_bayes@1",
+        "ada_boost_classifier@1",
+        "linear_regression@1",
+        "lasso@1",
+    }
+    models = {name for name in MODELS if COMPONENTS[name].estimates == task}
+    assert offered == models - left_out
     offered |= {c.use for r in spec.pipeline[0].routes for s in r.steps for c in s.candidates}
-    assert offered >= set(TRANSFORMERS)
+    # Selection, reduction, discretization and resampling are for specifications that want them.
+    assert offered >= {
+        n for n in TRANSFORMERS if n.endswith(("imputer@1", "encoder@1", "scaler@1"))
+    }
 
     small = spec.budget.model_copy(update={"trials": 6, "plans": 6})
     evaluation = spec.evaluation.model_copy(update={"folds": 1})
@@ -301,3 +335,64 @@ def test_an_undeclared_parameter_gets_a_default_that_works(tmp_path: Path) -> No
     lacking = configuration.plan.model_copy(update={"domains": ()})
     with pytest.raises(ValueError, match=r"categorical_imputer.*strategy.*needs a domain"):
         validate_plan(lacking)
+
+
+SELECTING = """
+version: 1
+task: classification
+columns: {target: target, numeric: [number_1, number_2], categorical: [category_1]}
+evaluation: {metric: balanced_accuracy, folds: 2}
+pipeline:
+  - id: preprocessing
+    routes:
+      - id: numeric
+        columns: numeric
+        steps:
+          - {id: imputer, candidates: [{use: simple_imputer@1}]}
+          - {id: scaler, candidates: [{use: power_transformer@1}]}
+      - id: categorical
+        columns: categorical
+        steps:
+          - {id: filler, candidates: [{use: categorical_imputer@1}]}
+          - {id: encoder, candidates: [{use: one_hot_encoder@1}]}
+  - id: features
+    candidates: [{use: select_k_best_classification@1, parameters: {k: [3]}}, {use: pca@1}]
+  - {id: rebalancing, optional: true, candidates: [{use: smote@1}, {use: near_miss@1}]}
+  - {id: model, candidates: [{use: gaussian_naive_bayes@1}]}
+"""
+
+
+def test_features_are_selected_and_classes_rebalanced_after_routing(tmp_path: Path) -> None:
+    report = run(table("classification"), load_specification(SELECTING), runs_dir=tmp_path)
+    assert len(report.configurations) == 6
+    assert [c.status for c in report.configurations] == ["complete"] * 6
+    for item in report.configurations:
+        resampled = any(COMPONENTS[n.candidate_id].resamples for n in item.plan.walk())
+        assert ("imblearn.pipeline" in item.source) == resampled
+        assert ("sklearn.pipeline" in item.source) != resampled
+        foreign = item.source.replace("imblearn.pipeline", "sklearn.pipeline")
+        assert verify(foreign, item.plan).admitted != resampled
+    assert report.final_evaluation is not None
+    assert report.final_evaluation.status == "complete"
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "message"),
+    [
+        ("select_k_best_classification@1", "select_k_best_regression@1", "is for regression"),
+        ("power_transformer@1", "smote@1", "outside routes"),
+        ("gaussian_naive_bayes@1", "smote@1", "needs a classification estimator"),
+    ],
+)
+def test_misplaced_components_are_refused(old: str, new: str, message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        load_specification(SELECTING.replace(old, new).replace(", parameters: {k: [3]}", ""))
+
+
+def test_resampling_without_its_library_is_refused_before_a_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(sys.modules, "imblearn", None)
+    with pytest.raises(ValueError, match=r"age-ml\[imbalance\]"):
+        run(table("classification"), load_specification(SELECTING), runs_dir=tmp_path)
+    assert not list(tmp_path.iterdir())
