@@ -78,7 +78,7 @@ pipeline:
       - use: birch@1
         parameters:
           n_clusters: {low: 2, high: 10}
-          threshold: {low: 0.05, high: 0.5}
+          threshold: {low: 0.05, high: 0.25} # coarser ones make unstable clusters
       - use: gaussian_mixture@1
         parameters:
           n_components: {low: 2, high: 10}
