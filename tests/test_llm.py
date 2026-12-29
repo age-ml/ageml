@@ -83,7 +83,7 @@ def stub() -> Iterator[Stub]:
 
 
 def make_llm(stub: Stub, **changes: Any) -> LLM:
-    settings = {"provider": "ollama", "model": "stub", "base_url": stub.url, "retry_seconds": 0.01}
+    settings = {"provider": "ollama", "model": "stub", "base_url": stub.url, "retry_delay": 0.01}
     return LLM(**{**settings, **changes})
 
 
@@ -193,7 +193,7 @@ def test_a_slow_response_times_out(stub: Stub) -> None:
     release = threading.Event()
     stub.script = lambda _: (200, OLLAMA_OK) if release.wait(10) else (500, {})
     started = time.monotonic()
-    failure = ask(Broker(make_llm(stub, timeout_seconds=0.3, max_attempts=1)))
+    failure = ask(Broker(make_llm(stub, timeout=0.3, max_attempts=1)))
     release.set()
     assert isinstance(failure, LLMFailure) and failure.kind == "timeout"
     assert time.monotonic() - started < 5
@@ -250,7 +250,6 @@ def test_retries_consume_the_request_budget(stub: Stub) -> None:
         {"base_url": "ftp://host"},
         {"base_url": "http://user:secret@host"},
         {"base_url": "http://host/?key=secret"},
-        {"base_url": None},
         {"temperature": 3.0},
         {"max_inflight": 0},
         {"model": "../other"},

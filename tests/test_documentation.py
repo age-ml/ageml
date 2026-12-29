@@ -13,7 +13,7 @@ from ageml.reports import RunReport
 from ageml.specification import Specification, load_specification
 
 DOCS = Path(__file__).parents[1] / "docs"
-RECORDS = {"RevisionPreview", "RunReport"}
+RECORDS = {"RepeatReport", "RevisionPreview", "RunReport"}
 
 
 def read(name: str) -> str:

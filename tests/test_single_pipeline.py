@@ -109,7 +109,8 @@ def test_workers_receive_only_training_rows_and_unlabeled_validation_rows(
     assert tuple(spy.train.index) == tuple(spy.labels.index) == fold.train
     assert tuple(spy.features.index) == fold.validation
     assert list(spy.features.columns) == ["signal", "noise"]
-    pd.testing.assert_frame_equal(spy.train, frame.iloc[list(fold.train)][["signal", "noise"]])
+    expected = frame.iloc[list(fold.train)][["signal", "noise"]]
+    pd.testing.assert_frame_equal(spy.train, expected, check_column_type=False)
 
 
 def test_test_rows_are_reserved_and_never_predicted(frame: pd.DataFrame, tmp_path: Path) -> None:

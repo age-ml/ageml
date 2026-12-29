@@ -11,7 +11,7 @@ LLM_SETTINGS = {
     "provider": "ollama",
     "model": "scripted",
     "base_url": "http://127.0.0.1:1",
-    "retry_seconds": 0.0,
+    "retry_delay": 0.0,
 }
 
 

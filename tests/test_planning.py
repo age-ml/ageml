@@ -255,7 +255,7 @@ def test_plan_limit_bounds_work_and_is_reported() -> None:
 
 def test_deadline_stops_the_solver_and_reports_truncation() -> None:
     ticks = itertools.count(step=0.4)
-    spec = specification(document(planning_seconds=5.0))
+    spec = specification(document(max_planning_time=5.0))
     report = enumerate_plans(spec, PROFILE, clock=lambda: next(ticks))
     assert report.status == "truncated"
     assert len(report.plans) < 12

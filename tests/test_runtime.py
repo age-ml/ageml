@@ -10,9 +10,11 @@ from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import pytest
-from builders import make_specification
+from builders import make_frame, make_specification
+from scoring import ScoringBackend
 
 from ageml import api
 from ageml.api import RunReport, export_run, load_run
@@ -57,6 +59,24 @@ class FakeBackend:
 
 def statuses(report: RunReport) -> list[str]:
     return [configuration.status for configuration in report.configurations]
+
+
+def test_retained_data_does_not_need_pyarrow(tmp_path: Path) -> None:
+    pytest.importorskip("pyarrow")
+    frame = make_frame()
+    arrow = pd.StringDtype("pyarrow", na_value=np.nan)
+    frame["target"] = frame["target"].astype(arrow)
+    frame.columns = frame.columns.astype(arrow)
+    report = api.run(frame, make_specification(), runs_dir=tmp_path, backend=ScoringBackend())
+    columns = report.request.columns
+    Job(source="", bindings=(), columns=columns).write(
+        tmp_path, train=frame[["signal"]], labels=frame["target"], features=frame
+    )
+    files = [*(report.directory / "artifacts").iterdir(), *tmp_path.glob("*.pkl")]
+    content = [file.read_bytes() for file in files]
+    assert len(content) > 3 and not any(
+        b"pyarrow" in item or b"ArrowString" in item for item in content
+    )
 
 
 def test_bad_configuration_does_not_abort_later_trials(
@@ -187,7 +207,7 @@ def test_cancellation_prevents_late_starts_and_resume_finishes(
 def test_elapsed_deadline_interrupts_without_failing_trials(
     numeric_frame: pd.DataFrame, tmp_path: Path
 ) -> None:
-    spec = make_specification({"alpha": ALPHAS}, budget={"run_seconds": 0.000001})
+    spec = make_specification({"alpha": ALPHAS}, budget={"max_time": 0.000001})
     backend = FakeBackend()
     report = run(numeric_frame, spec, runs_dir=tmp_path, backend=backend)
     assert (report.state, backend.calls) == ("budget-exhausted", 0)

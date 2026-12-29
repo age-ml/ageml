@@ -24,7 +24,7 @@ from ageml.compilation import validate_bindings
 from ageml.domain import Choices, ParameterDomain, ParameterKey, PipelinePlan, PlanNode, Range
 from ageml.runtime import Event
 from ageml.search import Proposal, Search
-from ageml.specification import SearchPolicy, Seeds
+from ageml.settings import SearchPolicy, Seeds
 
 ADAPTIVE = ["random", "tpe"]
 LOG_C = {"low": 0.001, "high": 1000.0, "log": True}

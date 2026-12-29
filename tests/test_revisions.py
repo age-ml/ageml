@@ -474,13 +474,13 @@ def test_a_person_can_repair_what_a_model_could_not_write(
     spec = make_specification(
         {"alpha": [1.0]}, generation={"source": "llm", "repairs": 0}, llm=LLM_SETTINGS
     )
-    broker = ScriptedBroker(lambda _: {"source": "import os\n"})
+    broker = ScriptedBroker(lambda _: {"imputer": "os.getcwd()", "model": "os.getcwd()"})
     first = api.run(numeric_frame, spec, runs_dir=tmp_path, backend=Container(), broker=broker)
     assert first.configurations == ()
     plan = plan_of(first, "logistic_regression@1")
     folder = tmp_path / "edit"
     api.export_pipeline(first.directory, folder, plan.fingerprint)
-    assert (folder / "pipeline.py").read_text(encoding="utf-8") == "import os\n"
+    assert "os.getcwd()" in (folder / "pipeline.py").read_text(encoding="utf-8")
     (folder / "pipeline.py").write_text(render(plan)[0], encoding="utf-8")
     second = api.revise(first.directory, edit=folder, backend=Container(), broker=broker)
     assert len(broker.requests) == 1  # the model is not asked again
