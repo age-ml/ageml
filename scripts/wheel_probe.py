@@ -31,10 +31,16 @@ def run_pipeline(extra: str) -> None:
     specs = {f.name: specification.load_specification(f) for f in examples.glob("*.yaml")}
     spec = specs["mixed-classification.yaml"]
     adaptive = spec.model_copy(update={"search": settings.SearchPolicy(strategy="tpe")})
+    smote = specification.Candidate(use="smote@1")
+    sampler = specification.Stage(id="sampler", candidates=(smote,))
+    balanced = spec.model_copy(
+        update={"pipeline": (*spec.pipeline[:-1], sampler, spec.pipeline[-1])}
+    )
     tracking = importlib.import_module("ageml.tracking")
     uri = tracking.local_store(Path("tracked"))
     uses: dict[str, Callable[[], Any]] = {
         "tpe": lambda: api.run(frame, adaptive, runs_dir=Path("adaptive")),
+        "imbalance": lambda: api.run(frame, balanced, runs_dir=Path("balanced")),
         "mlflow": lambda: tracking.MlflowObserver(uri=uri),
     }
     for name, use in uses.items():
@@ -49,8 +55,8 @@ def run_pipeline(extra: str) -> None:
             raise RuntimeError(
                 f"The {name} extra is not needed, or it leaked into this environment"
             )
-    if extra == "tpe" and uses["tpe"]().best is None:
-        raise RuntimeError("The tpe extra could not search")
+    if extra in ("tpe", "imbalance") and uses[extra]().best is None:
+        raise RuntimeError(f"The {extra} extra could not complete a search")
 
     result = api.run(frame, spec, runs_dir=Path("runs"))
     if extra == "mlflow" and not tracking.log_run(result, uri=uri):

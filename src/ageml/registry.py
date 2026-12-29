@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from functools import cache
 from typing import Annotated, Any, Literal
 
-from annotated_types import Ge, Gt, Le
+from annotated_types import Ge, Gt, Le, Lt
 from pydantic import ConfigDict, TypeAdapter, ValidationError
 
 from ageml.domain import ColumnKind, Task, Value
@@ -31,6 +31,8 @@ class Component:
     accepts: frozenset[ColumnKind] = NUMERIC
     produces: ColumnKind | None = None  # None: the kinds it received
     estimates: Task | None = None
+    task: Task | None = None  # the only task a transformer or sampler makes sense for
+    resamples: bool = False  # changes the training rows, never those to predict
     seed_parameter: str | None = None
     missing: Literal["removes", "keeps", "rejects"] = "keeps"  # what it does with missing values
     probabilities: bool = True  # whether a classifier can predict them
@@ -45,8 +47,9 @@ class Component:
 
 
 TREE = {"max_depth": Positive | None, "min_samples_leaf": Positive}
+SPLITTING = {**TREE, "min_samples_split": Annotated[int, Ge(2)]}
 FOREST = {
-    **TREE,
+    **SPLITTING,
     "n_estimators": Positive,
     "max_features": Literal["sqrt", "log2"] | Annotated[float, Gt(0), Le(1)] | None,
 }
@@ -132,6 +135,67 @@ COMPONENTS = {
             missing="removes",
         ),
         Component(
+            "power_transformer@1",
+            "sklearn.preprocessing.PowerTransformer",
+            {"standardize": bool},
+        ),
+        Component(
+            "k_bins_discretizer@1",
+            "sklearn.preprocessing.KBinsDiscretizer",
+            {
+                "n_bins": Annotated[int, Ge(2)],
+                "encode": Literal["ordinal", "onehot-dense"],
+                "strategy": Literal["uniform", "quantile", "kmeans"],
+            },
+            defaults={"encode": "ordinal"},  # the library's sparse output suits few models
+            seed_parameter="random_state",
+            missing="rejects",
+        ),
+        Component(
+            "binarizer@1",
+            "sklearn.preprocessing.Binarizer",
+            {"threshold": float},
+            missing="rejects",
+        ),
+        Component(
+            "select_k_best_classification@1",
+            "sklearn.feature_selection.SelectKBest",
+            {"k": Positive},
+            task="classification",
+            missing="rejects",
+        ),
+        Component(
+            "select_k_best_regression@1",
+            "ageml.features.SelectKBestRegression",
+            {"k": Positive},
+            task="regression",
+            missing="rejects",
+        ),
+        Component(
+            "pca@1",
+            "sklearn.decomposition.PCA",
+            {"n_components": Positive | Annotated[float, Gt(0), Lt(1)] | None, "whiten": bool},
+            seed_parameter="random_state",
+            missing="rejects",
+        ),
+        Component(
+            "smote@1",
+            "imblearn.over_sampling.SMOTE",
+            {"k_neighbors": Positive},
+            task="classification",
+            resamples=True,
+            seed_parameter="random_state",
+            missing="rejects",
+        ),
+        Component(
+            "near_miss@1",
+            "imblearn.under_sampling.NearMiss",
+            {"version": Literal[1, 2], "n_neighbors": Positive},
+            task="classification",
+            resamples=True,
+            missing="rejects",
+        ),
+        Component(
             "logistic_regression@1",
             "sklearn.linear_model.LogisticRegression",
             {"alpha": PositiveFloat, "max_iter": Positive},
@@ -142,7 +206,7 @@ COMPONENTS = {
         Component(
             "decision_tree_classifier@1",
             "sklearn.tree.DecisionTreeClassifier",
-            TREE,
+            SPLITTING,
             estimates="classification",
             seed_parameter="random_state",
         ),
@@ -184,6 +248,35 @@ COMPONENTS = {
             missing="rejects",
         ),
         Component(
+            "gaussian_naive_bayes@1",
+            "sklearn.naive_bayes.GaussianNB",
+            {"var_smoothing": NonNegativeFloat},
+            estimates="classification",
+            missing="rejects",
+        ),
+        Component(
+            "ada_boost_classifier@1",
+            "sklearn.ensemble.AdaBoostClassifier",
+            {"n_estimators": Positive, "learning_rate": PositiveFloat},
+            estimates="classification",
+            seed_parameter="random_state",
+            missing="rejects",
+        ),
+        Component(
+            "linear_regression@1",
+            "sklearn.linear_model.LinearRegression",
+            estimates="regression",
+            missing="rejects",
+        ),
+        Component(
+            "lasso@1",
+            "sklearn.linear_model.Lasso",
+            {"alpha": PositiveFloat, "max_iter": Positive},
+            estimates="regression",
+            seed_parameter="random_state",
+            missing="rejects",
+        ),
+        Component(
             "ridge@1",
             "sklearn.linear_model.Ridge",
             {"alpha": NonNegativeFloat},
@@ -205,7 +298,7 @@ COMPONENTS = {
         Component(
             "decision_tree_regressor@1",
             "sklearn.tree.DecisionTreeRegressor",
-            TREE,
+            SPLITTING,
             estimates="regression",
             seed_parameter="random_state",
         ),
@@ -324,6 +417,12 @@ def component(candidate_id: str) -> Component:
         return COMPONENTS[candidate_id]
     except KeyError:
         raise ValueError(f"unknown candidate {candidate_id!r}") from None
+
+
+def pipeline_path(candidate_ids: Iterable[str]) -> str:
+    """The pipeline class of a plan: only imbalanced-learn's lets a step change the rows."""
+    library = "imblearn" if any(component(c).resamples for c in candidate_ids) else "sklearn"
+    return f"{library}.pipeline.Pipeline"
 
 
 def supports(candidate_id: str, metric: str) -> None:

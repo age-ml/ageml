@@ -8,14 +8,14 @@ import ast
 from typing import Any, Literal
 
 from ageml.domain import PipelinePlan, PlanNode, Record, digest
-from ageml.registry import COLUMN_TRANSFORMER, COMPONENTS, component
+from ageml.registry import COLUMN_TRANSFORMER, COMPONENTS, component, pipeline_path
 
 CHECKER = "plan-ast@1"
 MAX_CHARACTERS = 200_000
 MAX_NODES = 20_000
-PIPELINE = "sklearn.pipeline.Pipeline"
+PIPELINES = {"sklearn.pipeline.Pipeline", "imblearn.pipeline.Pipeline"}
 CONTRACT = {"ageml.factory.BuildContext", "ageml.factory.Estimator"}
-IMPORTABLE = {item.path for item in COMPONENTS.values()} | {PIPELINE} | CONTRACT
+IMPORTABLE = {item.path for item in COMPONENTS.values()} | PIPELINES | CONTRACT
 
 type PropertyName = Literal["syntax", "signature", "imports", "structure", "bindings"]
 PROPERTIES: tuple[PropertyName, ...] = (
@@ -75,6 +75,7 @@ def verify(source: str, plan: PipelinePlan) -> VerificationReport:
 class _Checker:
     def __init__(self, plan: PipelinePlan) -> None:
         self.plan = plan
+        self.pipeline = pipeline_path(node.candidate_id for node in plan.walk())
         self.findings: dict[PropertyName, PropertyOutcome] = {}
         self.imported: dict[str, str] = {}
         self.locals: dict[str, ast.expr] = {}
@@ -190,7 +191,7 @@ class _Checker:
         return entries
 
     def _pipeline(self, expression: ast.expr, nodes: tuple[PlanNode, ...]) -> None:
-        entries = self._entries(PIPELINE, expression, 2)
+        entries = self._entries(self.pipeline, expression, 2)
         self._names(expression, [entry[0] for entry in entries], [node.node_id for node in nodes])
         for (_, value), node in zip(entries, nodes, strict=True):
             if node.candidate_id == COLUMN_TRANSFORMER:

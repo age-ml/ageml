@@ -27,6 +27,9 @@ tpe = [
 mlflow = [
     "mlflow>=3.19.0",
 ]
+imbalance = [
+    "imbalanced-learn>=0.14.2",
+]
 
 [build-system]
 requires = ["uv_build>=0.14.0,<0.15.0"]
@@ -40,6 +43,7 @@ module-root = "src"
 dev = [
     "coverage>=7.14.0",
     "hypothesis>=6.179.0",
+    "imbalanced-learn>=0.14.2",
     "mlflow>=3.19.0",
     "mypy>=2.1.0",
     "optuna>=5.1.0",

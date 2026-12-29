@@ -2,8 +2,9 @@
 
 import io
 import platform
-from collections.abc import Mapping, Sequence
-from importlib.metadata import version
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import suppress
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from threading import Event as Flag
 from typing import cast
@@ -87,7 +88,7 @@ __all__ = [
 
 SEARCHED = ("complete", "budget-exhausted")
 
-PACKAGES = ("age-ml", "numpy", "pandas", "scikit-learn", "scipy")
+PACKAGES = ("age-ml", "numpy", "pandas", "scikit-learn", "scipy", "imbalanced-learn")
 
 
 def read_csv(path: Path, specification: Specification) -> pd.DataFrame:
@@ -457,12 +458,18 @@ def _retained_data(store: RunStore) -> pd.DataFrame:
     return data
 
 
+def _versions() -> Iterator[tuple[str, str]]:
+    for name in PACKAGES:
+        with suppress(PackageNotFoundError):  # extras may be absent
+            yield name, version(name)
+
+
 def _environment(threads: int, backend: Backend | None) -> Environment:
     return Environment(
         python=platform.python_version(),
         platform=platform.platform(),
         threads=threads,
-        packages=tuple((name, version(name)) for name in PACKAGES),
+        packages=tuple(_versions()),
         image=backend.image if backend else None,
     )
 

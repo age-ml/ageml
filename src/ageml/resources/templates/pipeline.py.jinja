@@ -32,7 +32,7 @@ ColumnTransformer(
 {% for module, name in imports %}
 from {{ module }} import {{ name }}
 {% endfor %}
-from sklearn.pipeline import Pipeline
+from {{ pipeline_module }} import Pipeline
 
 from ageml.factory import BuildContext, Estimator
 

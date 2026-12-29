@@ -85,14 +85,31 @@ These are the registered components; each parameter not listed keeps the library
 | `categorical_imputer@1` | categorical | removes | `strategy` (`most_frequent` if undeclared) |
 | `one_hot_encoder@1` | categorical to numeric | removes | `min_frequency` |
 | `ordinal_encoder@1` | categorical to numeric | removes | none |
+| `power_transformer@1` | numeric | keeps | `standardize` |
+| `k_bins_discretizer@1` | numeric | rejects | `n_bins`, `encode` (`ordinal` if undeclared), `strategy` |
+| `binarizer@1` | numeric | rejects | `threshold` |
+| `select_k_best_classification@1`, `select_k_best_regression@1` | numeric | rejects | `k` |
+| `pca@1` | numeric | rejects | `n_components` (a count, or a share of the variance), `whiten` |
+
+| Sampler, classification only | Missing values | Parameters |
+|---|---|---|
+| `smote@1` | rejects | `k_neighbors` |
+| `near_miss@1` | rejects | `version`, `n_neighbors` |
+
+Samplers balance the classes of the rows a model is fitted on, never of those it is scored on.
+They need `age-ml[imbalance]` and belong in a stage of their own, outside routes.
 
 | Classifier | Regressor | Missing values | Parameters |
 |---|---|---|---|
 | `logistic_regression@1` | | rejects | `alpha`, `max_iter` |
 | | `ridge@1` | rejects | `alpha` |
+| `gaussian_naive_bayes@1` | | rejects | `var_smoothing` |
+| `ada_boost_classifier@1` | | rejects | `n_estimators`, `learning_rate` |
+| | `linear_regression@1` | rejects | none |
+| | `lasso@1` | rejects | `alpha`, `max_iter` |
 | | `elastic_net@1` | rejects | `alpha`, `l1_ratio`, `max_iter` |
-| `decision_tree_classifier@1` | `decision_tree_regressor@1` | keeps | `max_depth`, `min_samples_leaf` |
-| `random_forest_classifier@1` | `random_forest_regressor@1` | keeps | `n_estimators`, `max_depth`, `min_samples_leaf`, `max_features` |
+| `decision_tree_classifier@1` | `decision_tree_regressor@1` | keeps | `max_depth`, `min_samples_leaf`, `min_samples_split` |
+| `random_forest_classifier@1` | `random_forest_regressor@1` | keeps | `n_estimators`, `max_depth`, `min_samples_leaf`, `min_samples_split`, `max_features` |
 | `hist_gradient_boosting_classifier@1` | `hist_gradient_boosting_regressor@1` | keeps | `learning_rate`, `max_iter`, `max_depth`, `max_leaf_nodes`, `min_samples_leaf`, `l2_regularization` |
 | `svc@1` | | rejects | `C`, `kernel`, `gamma` |
 | | `svr@1` | rejects | `C`, `kernel`, `gamma`, `epsilon` |
@@ -116,7 +133,8 @@ Two rules follow from these capabilities and need no declaration:
 - `svc@1` gives no probabilities, so it cannot be a candidate under `roc_auc` or `log_loss`.
 
 `default-classification.yaml`, `default-regression.yaml` and `default-clustering.yaml`, among the
-packaged examples, offer this whole catalog with sensible domains and constraints. To start from one:
+packaged examples, offer the imputers, encoders, common scalers and most models of this catalog, with sensible domains
+and constraints. To start from one:
 
 ~~~bash
 python -c "from ageml.resources import DIR_EXAMPLES; print((DIR_EXAMPLES / 'default-classification.yaml').read_text())" > specification.yaml

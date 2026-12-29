@@ -1,6 +1,7 @@
 """Strict loading and reference validation of versioned pipeline specifications."""
 
 from collections.abc import Generator, Iterator, Mapping
+from importlib.util import find_spec
 from pathlib import Path
 from types import MappingProxyType
 from typing import Annotated, Any, Literal
@@ -277,7 +278,7 @@ def _defects(spec: Specification) -> Iterator[Issue]:
         path = f"pipeline.{index}"
         if not stage.routes:
             kinds = yield from _step_defects(
-                stage, path, seen, kinds, spec.task if index == last else None
+                stage, path, seen, kinds, spec.task, "last" if index == last else "stage"
             )
             continue
         yield from _identity_defects(stage.id, path, seen)
@@ -297,7 +298,9 @@ def _defects(spec: Specification) -> Iterator[Issue]:
             route_kinds: set[ColumnKind] = {route.columns}
             for s, step in enumerate(route.steps):
                 where = f"{path}.routes.{r}.steps.{s}"
-                route_kinds = yield from _step_defects(step, where, seen, route_kinds, None)
+                route_kinds = yield from _step_defects(
+                    step, where, seen, route_kinds, spec.task, "route"
+                )
             produced |= route_kinds
         kinds = produced | (kinds if stage.optional else set())
     yield from _rule_defects(spec)
@@ -389,9 +392,15 @@ def _identity_defects(identity: str, path: str, seen: set[str]) -> Iterator[Issu
 
 
 def _step_defects(
-    step: Step, path: str, seen: set[str], kinds: set[ColumnKind], estimates: Task | None
+    step: Step,
+    path: str,
+    seen: set[str],
+    kinds: set[ColumnKind],
+    task: Task,
+    place: Literal["route", "stage", "last"],
 ) -> Generator[Issue, None, set[ColumnKind]]:
     """Yield defects and return the column kinds that can leave the step."""
+    estimates = task if place == "last" else None
     yield from _identity_defects(step.id, path, seen)
     if not step.candidates:
         yield Issue(path=f"{path}.candidates", message="declare at least one candidate")
@@ -411,6 +420,11 @@ def _step_defects(
         if declared.estimates != estimates:
             role = f"a {estimates} estimator" if estimates else "a transformer, not an estimator"
             yield Issue(path=f"{where}.use", message=f"this stage needs {role}")
+        elif declared.task not in (None, task):
+            yield Issue(path=f"{where}.use", message=f"{candidate.use} is for {declared.task}")
+        elif declared.resamples and place == "route":
+            message = "resampling changes rows, so it belongs outside routes"
+            yield Issue(path=f"{where}.use", message=message)
         elif unsupported := kinds - declared.accepts:
             message = f"{candidate.use} cannot receive {sorted(unsupported)} columns"
             yield Issue(path=f"{where}.use", message=message)
@@ -440,6 +454,9 @@ def preflight(spec: Specification, data: pd.DataFrame) -> None:
     """Reject data or policies this version cannot honor, before any work or output exists."""
     if issues := list(data_defects(spec.task, spec.columns, data)):
         raise SpecificationError(issues)
+    uses = [candidate.use for stage in spec.pipeline for candidate in stage.candidates]
+    if any(component(use).resamples for use in uses) and find_spec("imblearn") is None:
+        raise ValueError("resampling needs imbalanced-learn: install age-ml[imbalance]")
 
 
 def data_defects(task: Task, columns: ColumnRoles, data: pd.DataFrame) -> Iterator[Issue]:

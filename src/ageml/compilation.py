@@ -19,7 +19,7 @@ from ageml.domain import (
     contains,
     digest,
 )
-from ageml.registry import COLUMN_TRANSFORMER, canonical_value, component
+from ageml.registry import COLUMN_TRANSFORMER, canonical_value, component, pipeline_path
 from ageml.resources import FILE_PIPELINE_TEMPLATE
 from ageml.specification import Specification, Step
 
@@ -82,6 +82,8 @@ def validate_plan(plan: PipelinePlan) -> None:
     estimates = component(last.candidate_id).estimates
     if estimates != plan.task:
         raise ValueError(f"{last.candidate_id} performs {estimates}, not {plan.task}")
+    if any(component(n.candidate_id).resamples for r in _routes(plan) for n in r.nodes):
+        raise ValueError("resampling changes rows, so it belongs outside routes")
     if any(node.routes and node.candidate_id != COLUMN_TRANSFORMER for node in plan.walk()):
         raise ValueError(f"only {COLUMN_TRANSFORMER} can route columns")
     owners = {(node.node_id, node.candidate_id) for node in plan.walk()}
@@ -99,6 +101,10 @@ def validate_plan(plan: PipelinePlan) -> None:
             key = ParameterKey(node_id=node.node_id, candidate_id=node.candidate_id, name=name)
             if key not in keys:
                 raise ValueError(f"{key} needs a domain; its library default does not work")
+
+
+def _routes(plan: PipelinePlan) -> list[PlanRoute]:
+    return [route for node in plan.walk() for route in node.routes]
 
 
 def unhandled_missing(plan: PipelinePlan) -> str | None:
@@ -155,11 +161,13 @@ def render(plan: PipelinePlan) -> tuple[str, CodeRevision]:
 def fill(plan: PipelinePlan, expressions: Mapping[str, str] | None = None) -> str:
     """The factory template of a plan, with the given expression in place of each step's own."""
     used = [component(node.candidate_id) for node in plan.walk()]
+    pipeline = pipeline_path(node.candidate_id for node in plan.walk())
     template = Environment(
         undefined=StrictUndefined, trim_blocks=True, lstrip_blocks=True, keep_trailing_newline=True
     ).from_string(FILE_PIPELINE_TEMPLATE.read_text(encoding="utf-8"))
     return template.render(
         imports=sorted({(item.module, item.name) for item in used}),
+        pipeline_module=pipeline.rpartition(".")[0],
         nodes=plan.nodes,
         expressions=expressions,
         component=component,
