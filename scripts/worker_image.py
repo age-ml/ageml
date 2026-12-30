@@ -22,6 +22,8 @@ def main() -> None:
         locked = str(context / "requirements.txt")
         run(
             *["uv", "export", "-q", "--locked", "--no-default-groups", "--no-emit-project"],
+            # Workers never talk to language models.
+            *["--prune=langchain", "--prune=langchain-ollama"],
             *["--extra=imbalance", "-o"],
             locked,
         )

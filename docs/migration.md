@@ -21,7 +21,7 @@ ageml run specification.yaml --data adult.csv
 | `validation_metric`, `maximize` | `evaluation.metric`; the direction is known |
 | `split_seed` | `evaluation.split_seed` |
 | `split_manifest` | No equivalent; the same seed and data give the same partition |
-| `model_provider`, `model_name`, `model_base_url`, `model_api_key_env` | `llm.provider`, `llm.model`, `llm.base_url`, `llm.api_key_env` |
+| `model_provider`, `model_name`, `model_base_url`, `model_api_key_env` | `llm.provider` (`google_genai` for Gemini), `llm.model`, `llm.base_url`, `llm.api_key_env` |
 | `model_seed`, `model_temperature` | `llm.seed`, `llm.temperature` |
 | `run_seed` | `seeds.planning`, `seeds.search`, `seeds.estimator`, `seeds.final` |
 | `time_budget_seconds`, `budgets.time` | `budget.max_time` |

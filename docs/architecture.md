@@ -83,7 +83,7 @@ the labels they are scored against.
 
 ## Language models
 
-`llm` holds the provider adapters and the `Broker`, which admits requests to one endpoint and
+`llm.providers` reaches any provider through LangChain; the `Broker` admits requests to one endpoint and
 retries lost, late or malformed answers. An abandoned request keeps its slot until its
 connection ends. Every attempt is stored as an exchange with its settings, prompt identity,
 text and outcome. `generation` and `judgments` build requests and interpret answers; neither

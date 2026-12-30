@@ -204,10 +204,10 @@ order; the sample is not claimed to be uniform.
 
 ~~~yaml
 llm:
-  provider: ollama            # or gemini
+  provider: ollama            # or any that LangChain supports, by its name there
   model: gemma4:31b
   base_url: http://localhost:11434   # the default for ollama
-  # api_key_env: GEMINI_API_KEY      # names a variable; keys are never written here
+  # api_key_env: MY_KEY              # names a variable; keys are never written here
 generation: {source: llm, repairs: 2}
 budget: {llm_requests: 50}    # judgments, preferences, generation, repairs and retries together
 ~~~
@@ -222,7 +222,24 @@ pass `--image`, or `backend=ContainerBackend(image)`.
 
 `max_inflight` (default 1) bounds simultaneous requests while fits continue. Pass one
 `Broker` to several runs to share that limit; separate processes do not share it.
-`temperature`, `seed`, `max_output_tokens`, `timeout` and `max_attempts` are optional.
+`temperature`, `seed`, `max_output_tokens`, `timeout` and `max_attempts` are optional. Some models
+accept no temperature: `temperature: null` sends none.
+
+[LangChain](https://docs.langchain.com/oss/python/integrations/providers/overview) reaches the
+provider. Ollama is installed with AGE-ML; any other needs one more package, which the error names:
+
+| `llm.provider` | Install | Key, unless `api_key_env` names another variable |
+|---|---|---|
+| `ollama` | | none |
+| `openai`, or a compatible service at `base_url` | `langchain-openai` | `OPENAI_API_KEY` |
+| `google_genai` (Gemini) | `langchain-google-genai` | `GOOGLE_API_KEY` |
+| `anthropic` | `langchain-anthropic` | `ANTHROPIC_API_KEY` |
+
+These four are tested against a stub of their service, and Ollama also for real; others follow the
+same path without a test. AGE-ML keeps for itself what a run must account for: LangChain never
+retries, answers that were cut off are refused, and its tracing is off even if the environment
+turns it on.
+
 A seed is only forwarded: providers do not guarantee the same answer twice.
 With Ollama, `thinking: false` stops models that support it from reasoning before every answer.
 That is much faster and may change the answers; by default the model decides.
