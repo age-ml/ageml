@@ -72,21 +72,13 @@ def _holds(name: str, uses: tuple[str, ...], selection: Selection, known: Member
     return any(not uses or use in uses for use in running)
 
 
-def data_holds(rule: Rule, facts: DataProfile) -> bool:
-    """Whether every condition on the data holds; none does on a fact that the task lacks."""
-    return all(
-        (value := getattr(facts, name)) is not None and bounds.contains(value)
-        for name, bounds in rule.when.data.declared()
-    )
-
-
 def judge(rule: Rule, selection: Selection, facts: DataProfile, known: Members) -> Outcome:
     """Three-valued implication: an unresolved condition only passes if it cannot matter."""
 
     def holding(selected: Mapping[str, tuple[str, ...]]) -> list[bool]:
         return [_holds(name, uses, selection, known) for name, uses in selected.items()]
 
-    if not data_holds(rule, facts) or not all(holding(rule.when.selected)):
+    if not rule.when.data.holds(facts) or not all(holding(rule.when.selected)):
         return "satisfied"
     if all(holding(rule.require)) and not any(holding(rule.forbid)):
         return "satisfied"

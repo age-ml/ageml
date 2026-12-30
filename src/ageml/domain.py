@@ -234,6 +234,8 @@ class DataProfile(Record):
     max_categories: int
     classes: int | None
     minority_fraction: float | None
+    # What the values of public columns look like; those of others are never described.
+    distributions: Named[str] = Field(default_factory=dict, validate_default=True)
 
 
 class EvaluationPolicy(Record):

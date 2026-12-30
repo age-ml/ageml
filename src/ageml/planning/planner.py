@@ -9,14 +9,14 @@ from typing import Literal
 
 import pandas as pd
 
+from ageml.assistance import profile, resolve
 from ageml.domain import DataProfile, PipelinePlan, Record
 from ageml.llm import Ask
 from ageml.pipelines import build_plan, unhandled_missing, validate_plan
-from ageml.planning.judgments import Judgment, assess, resolve
 from ageml.planning.prioritization import Advice, Preference, advise
-from ageml.planning.rules import Outcome, admissible, data_holds, judge, members
+from ageml.planning.rules import Outcome, admissible, judge, members
 from ageml.planning.solver import DeadlineError, Solver
-from ageml.specification import BoundSpecification, applicable
+from ageml.specification import BoundSpecification, Judgment, applicable
 
 
 class Choice(Record):
@@ -49,38 +49,18 @@ class PlanningReport(Record):
     shortlist: tuple[str, ...] = ()  # fingerprints of the plans that follow the advice
 
 
-def profile(spec: BoundSpecification, development: pd.DataFrame) -> DataProfile:
-    """Summarize development rows; callers must have removed the test partition."""
-    columns = spec.columns
-    features = development[list(columns.features)]
-    shares = None
-    if spec.task == "classification":
-        shares = development[columns.target].value_counts(normalize=True)
-    return DataProfile(
-        rows=len(development),
-        numeric_features=len(columns.of_kind("numeric")),
-        categorical_features=len(columns.categorical),
-        columns_with_missing=int(features.isna().any().sum()),
-        numeric_with_missing=int(features[list(columns.of_kind("numeric"))].isna().any().sum()),
-        max_categories=max((int(features[n].nunique()) for n in columns.categorical), default=0),
-        classes=None if shares is None else len(shares),
-        minority_fraction=None if shares is None else float(shares.min()),
-    )
-
-
 def propose(spec: BoundSpecification, development: pd.DataFrame, ask: Ask | None) -> PlanningReport:
-    """Enumerate plans, after a model has judged conditions and, if wanted, given preferences."""
+    """Enumerate plans under the rules as they were judged, those a model prefers first."""
     facts = profile(spec, development)
     spec, ignored = applicable(spec)
-    if ask is None or spec.llm is None:
-        return enumerate_plans(spec, facts).model_copy(update={"ignored": ignored})
-    judgments = assess(spec, facts, spec.llm, ask)
     advice = None
-    if spec.search.prioritizer == "llm":
+    if ask is not None and spec.llm is not None and spec.search.prioritizer == "llm":
         advice = advise(spec, facts, spec.llm, ask)
     preferences = advice.answer.preferences if advice and advice.answer else ()
-    report = enumerate_plans(resolve(spec, judgments), facts, preferences)
-    return report.model_copy(update={"ignored": ignored, "judgments": judgments, "advice": advice})
+    report = enumerate_plans(resolve(spec, spec.judgments), facts, preferences)
+    return report.model_copy(
+        update={"ignored": ignored, "judgments": spec.judgments, "advice": advice}
+    )
 
 
 def enumerate_plans(
@@ -130,7 +110,7 @@ def enumerate_plans(
     unresolved = (
         name
         for name, rule in spec.constraints.items()
-        if rule.when.semantic and data_holds(rule, facts)
+        if rule.pending or (rule.when.semantic and rule.when.data.holds(facts))
     )
     return PlanningReport(
         status=status,

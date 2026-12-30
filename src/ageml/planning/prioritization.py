@@ -9,9 +9,9 @@ from typing import Any
 
 from pydantic import Field
 
+from ageml.assistance import describe
 from ageml.domain import DataProfile, Record
 from ageml.llm import LLM, Ask, LLMFailure, prompted
-from ageml.planning.judgments import describe
 from ageml.planning.rules import slots
 from ageml.resources import FILE_PREFERENCE_PROMPT
 from ageml.specification import BoundSpecification

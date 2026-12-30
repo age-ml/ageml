@@ -10,17 +10,17 @@ from ageml.components import catalog
 from ageml.specification.records import BoundSpecification, Specification
 from ageml.specification.structure import applicable
 
-SETTINGS = ("evaluation", "budget", "seeds", "search", "execution", "generation")
+SETTINGS = ("evaluation", "budget", "seeds", "search", "execution", "generation", "assistance")
 
 
 def dump_inputs(bound: BoundSpecification) -> str:
     """The inputs of a completed specification, with what was guessed as comments."""
-    known = {"task": bound.task, **bound.columns.model_dump(mode="json")}
+    known = {"task": bound.task, **bound.columns.model_dump(mode="json"), "public": [*bound.public]}
     guesses = [
         f"#   {item.path.partition('.')[2]!r}: {item.answer}, or maybe {item.alternative}"
         f" ({item.reason})\n"
         for item in bound.inferred
-        if item.source == "guess"
+        if item.source == "guess" and item.path.startswith("columns.")
     ]
     heading = "# Guessed; move a column to correct it:\n" if guesses else ""
     known = {name: value for name, value in known.items() if value}
@@ -36,13 +36,15 @@ def dump_specification(bound: BoundSpecification) -> str:
     spec, _ = applicable(bound)
     content = spec.model_dump(mode="json")
     settings = {name: content[name] for name in SETTINGS}
-    if spec.llm is not None:
-        settings["llm"] = content["llm"]
     lines = [f"# For {bound.task}; what does not apply to the dataset was left out.", "version: 1"]
     if spec.name is not None:
         lines.append(f"name: {_flow(spec.name)}")
     for section, values in settings.items():
         lines += [f"{section}:", *(f"  {name}: {_flow(value)}" for name, value in values.items())]
+    if spec.llm is None:
+        lines.append("llm: null")
+    else:
+        lines += ["llm:", *(f"  {name}: {_flow(value)}" for name, value in content["llm"].items())]
     lines += ["pipeline:", *(f"  - {_flow(_part(part))}" for part in content["pipeline"])]
     if spec.blocks:
         lines.append("blocks:")

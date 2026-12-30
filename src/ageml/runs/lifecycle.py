@@ -17,6 +17,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from ageml.assistance import assess, order, profile, tune
 from ageml.components import METRICS, external_libraries
 from ageml.domain import (
     DataArtifact,
@@ -38,9 +39,62 @@ from ageml.runs.session import UNTRUSTED, Controls, Session
 from ageml.runs.store import SEARCHED, RunStore
 from ageml.runs.trials import Identities
 from ageml.search import Proposal, Search
-from ageml.specification import BoundSpecification, Issue, SpecificationError, preflight
+from ageml.specification import (
+    BoundSpecification,
+    Issue,
+    Specification,
+    SpecificationError,
+    applicable,
+    preflight,
+)
 
 PACKAGES = ("age-ml", "numpy", "pandas", "scikit-learn", "scipy", "imbalanced-learn")
+
+
+def reach(spec: Specification, broker: Broker | None) -> tuple[Broker | None, str | None]:
+    """The broker of a specification's model, or why it has none, asking for nothing yet."""
+    policy = spec.assistance
+    if spec.llm is None or policy.mode == "off":
+        reason = None
+    else:
+        try:
+            broker = paired(spec.llm, broker)
+            reason = broker.unavailable() if broker else None
+        except ValueError as error:  # no key, or no package for the provider
+            reason = str(error)
+        if reason is None:
+            return broker, None
+    if policy.mode == "required" or spec.generation.source == "llm":
+        raise ValueError(f"a language model is required: {reason or 'none is declared'}")
+    return None, reason
+
+
+def assist(
+    data: pd.DataFrame, spec: BoundSpecification, controls: Controls, journal: Journal
+) -> BoundSpecification:
+    """Let the model say what depends on the development rows: orders, values and rules."""
+    if spec.assisted:
+        return spec
+    broker = paired(spec.llm, controls.broker)
+    if broker is not None:
+        split = partition(data, spec.columns, spec.task, spec.evaluation)
+        development = data.iloc[list(split.development)]
+        ask = partial(broker.ask, journal=journal, stopped=controls.cancel.is_set)
+        policy = spec.assistance
+        if policy.columns:
+            spec = order(spec, data, development, broker.llm, ask)
+        facts = profile(spec, development)
+        if policy.ranges:
+            spec = tune(spec, facts, broker.llm, ask)
+        if policy.rules:
+            judgments = assess(applicable(spec)[0], facts, broker.llm, ask)
+            spec = spec.model_copy(update={"judgments": judgments})
+    if spec.assistance.mode == "required":
+        settled = {j.rule_id for j in spec.judgments if j.resolution != "unknown"}
+        waiting = applicable(spec)[0].constraints.items()
+        if left := [name for name, rule in waiting if rule.pending and name not in settled]:
+            raise ValueError(f"no model said what these rules mean: {', '.join(left)}")
+    return spec.model_copy(update={"assisted": True})
 
 
 def plan(
@@ -63,9 +117,10 @@ def start(
         message = "a run is a single repeat; use ageml.api.repeat"
         raise SpecificationError([Issue(path="seeds.repeats", message=message)])
     preflight(spec, data)
+    controls = admitted(Request.of(spec), controls)
+    journal = Journal(spec.budget.llm_requests, spec.exchanges)
+    spec = assist(data, spec, controls, journal).model_copy(update={"exchanges": ()})
     request = Request.of(spec)
-    controls = admitted(request, controls)
-    journal = Journal(spec.budget.llm_requests)
     planning = plan(data, spec, controls, journal)
     if not planning.plans:
         rules = ", ".join(planning.conflicting_rules) or "none"

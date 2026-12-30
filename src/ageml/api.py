@@ -1,11 +1,13 @@
 """Stable user operations. Each can start from saved intermediate records."""
 
+from functools import partial
 from pathlib import Path
 from threading import Event as Flag
 
 import pandas as pd
 
 from ageml import defaults
+from ageml.assistance import consult
 from ageml.components import require_metric
 from ageml.domain import Binding, ColumnRoles, EvaluationPlan, PipelinePlan
 from ageml.execution import Backend
@@ -34,6 +36,7 @@ from ageml.search import Proposal
 from ageml.specification import (
     BoundSpecification,
     Decider,
+    Decision,
     Inputs,
     Specification,
     SpecificationError,
@@ -46,6 +49,7 @@ __all__ = [
     "RepeatReport",
     "RevisionPreview",
     "RunReport",
+    "assist",
     "export_pipeline",
     "export_run",
     "finalize",
@@ -98,8 +102,12 @@ def inspect(
     *,
     decide: Decider | None = None,
     strict: bool = False,
+    broker: Broker | None = None,
 ) -> BoundSpecification:
     """Complete a specification for a dataset, inferring what `inputs` leaves out.
+
+    If the language model of the specification can be reached, it first looks at the names and
+    counts of the columns, never at values. If it cannot, the result says so and has no model.
 
     `decide` receives every question in doubt at once and returns the answers it has, by path.
     Without an answer the best guess is taken, or refused if `strict`. `plan`, `run` and `repeat`
@@ -109,7 +117,43 @@ def inspect(
         if inputs is not None:
             raise ValueError("this specification already has the inputs of a dataset")
         return specification
-    return infer(specification, data, inputs, decide, strict=strict)
+    reached, reason = lifecycle.reach(specification, broker)
+    if reached is None:
+        off = specification.model_copy(update={"llm": None})
+        bound = infer(off, data, inputs, decide, strict=strict)
+        if reason is None:
+            return bound
+        note = Decision(path="assistance", answer="off", reason=reason)
+        return bound.model_copy(update={"inferred": (*bound.inferred, note)})
+    journal = Journal(specification.budget.llm_requests)
+    ask = partial(reached.ask, journal=journal)
+    policy = specification.assistance
+    look = partial(consult, llm=reached.llm, ask=ask)
+    wanted = policy.columns or policy.values == "public"
+    bound = infer(
+        specification, data, inputs, decide, strict=strict, consult=look if wanted else None
+    )
+    return bound.model_copy(update={"exchanges": tuple(journal.exchanges)})
+
+
+def assist(
+    data: pd.DataFrame,
+    specification: Specification,
+    inputs: Inputs | None = None,
+    *,
+    broker: Broker | None = None,
+) -> BoundSpecification:
+    """Complete a specification with all that its model says from facts about development rows.
+
+    These are the orders of categories, the values to try and the meaning of rules in words.
+    Values are described only for columns that raise no privacy concern. `plan` and `run` do this
+    by themselves; use it to see or save the result, which then needs no model.
+    """
+    spec = inspect(data, specification, inputs, broker=broker)
+    preflight(spec, data)
+    journal = Journal(spec.budget.llm_requests, spec.exchanges)
+    spec = lifecycle.assist(data, spec, Controls(broker=broker), journal)
+    return spec.model_copy(update={"exchanges": tuple(journal.exchanges)})
 
 
 def plan(
@@ -121,12 +165,11 @@ def plan(
 ) -> PlanningReport:
     """Enumerate admissible plans from facts about the development rows only.
 
-    With `llm` settings, natural-language conditions are judged first, and with
-    `search.prioritizer` the plans that follow a model's preferences are proposed first.
+    If a language model can be reached, it is first asked as `assist` does and, unless
+    `search.prioritizer` says otherwise, the plans it prefers are proposed first.
     """
-    spec = inspect(data, specification, inputs)
-    preflight(spec, data)
-    journal = Journal(spec.budget.llm_requests)
+    spec = assist(data, specification, inputs, broker=broker)
+    journal = Journal(spec.budget.llm_requests, spec.exchanges)
     return lifecycle.plan(data, spec, Controls(broker=broker), journal)
 
 
@@ -144,7 +187,8 @@ def run(
 ) -> RunReport:
     """Plan, search within budget and, unless told otherwise, finalize the winner."""
     controls = Controls(backend, broker, observer, cancel or Flag(), finalize)
-    return lifecycle.start(data, inspect(data, specification, inputs), runs_dir, controls)
+    spec = inspect(data, specification, inputs, broker=broker)
+    return lifecycle.start(data, spec, runs_dir, controls)
 
 
 def repeat(
@@ -163,7 +207,7 @@ def repeat(
 
     Budgets apply to each repeat. The first keeps the specified seeds.
     """
-    spec = inspect(data, specification, inputs)
+    spec = inspect(data, specification, inputs, broker=broker)
     preflight(spec, data)
     controls = Controls(backend, broker, observer, cancel or Flag(), finalize)
     return repeats.start_repeats(data, spec, runs_dir, controls)

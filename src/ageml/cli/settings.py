@@ -16,7 +16,14 @@ from pydantic import TypeAdapter, ValidationError
 from ageml import defaults
 from ageml.domain import EvaluationPolicy, Record
 from ageml.llm import LLM
-from ageml.specification import Budget, Execution, GenerationPolicy, SearchPolicy, Seeds
+from ageml.specification import (
+    Assistance,
+    Budget,
+    Execution,
+    GenerationPolicy,
+    SearchPolicy,
+    Seeds,
+)
 
 PREFIX = "AGEML_"
 FILE_ENV = ".env"
@@ -75,6 +82,7 @@ SECTIONS: Mapping[str, type[Record]] = {
     "search": SearchPolicy,
     "execution": Execution,
     "generation": GenerationPolicy,
+    "assistance": Assistance,
     "llm": LLM,
 }
 

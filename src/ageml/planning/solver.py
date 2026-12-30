@@ -9,7 +9,7 @@ import z3
 from ageml.components import component
 from ageml.domain import DataProfile
 from ageml.planning.prioritization import OMITTED, Preference
-from ageml.planning.rules import data_holds, members, slots
+from ageml.planning.rules import members, slots
 from ageml.specification import BoundSpecification, Node, Rule, structure
 
 IMPUTATION = "missing-values-need-imputation"  # a built-in rule, named in conflicts
@@ -46,7 +46,7 @@ class Solver:
         if facts.numeric_with_missing:
             tracker = z3.Bool(IMPUTATION, self.context)
             self.solver.assert_and_track(self._imputation(pipeline), tracker)
-        rules = {n: rule for n, rule in spec.constraints.items() if data_holds(rule, facts)}
+        rules = {n: rule for n, rule in spec.constraints.items() if rule.when.data.holds(facts)}
         self.soft = [self._translate(rule) for rule in rules.values() if rule.soft]
         for name, rule in rules.items():
             if not rule.soft:

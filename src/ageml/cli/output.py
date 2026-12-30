@@ -1,13 +1,14 @@
 """Reports as text. Functions that present a result return the command's exit status."""
 
 import sys
+from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from ageml.llm import LLM
     from ageml.planning import PlanningReport
     from ageml.runs import RepeatReport, RevisionPreview, RunReport
-    from ageml.specification import BoundSpecification
+    from ageml.specification import BoundSpecification, Decision
 
 
 SHOWN = 8  # columns named before the rest are only counted
@@ -15,25 +16,55 @@ SHOWN = 8  # columns named before the rest are only counted
 
 def inferred(spec: "BoundSpecification") -> None:
     """What was inferred and why, with together the columns that have the same reason."""
+    if spec.llm is not None:
+        print(f"assistance: {spec.llm.model} ({spec.llm.base_url or spec.llm.provider})")
     columns: dict[tuple[str, str], list[str]] = {}
     guessed = 0
     for item in spec.inferred:
         section, _, name = item.path.partition(".")
-        if section == "columns":
+        if section == "columns" or section == "privacy":
             maybe = f", or maybe {item.alternative}" if item.source == "guess" else ""
-            guessed += item.source == "guess"
-            columns.setdefault((item.answer + maybe, item.reason), []).append(name)
+            guessed += item.source == "guess" and section == "columns"
+            columns.setdefault((item.answer + maybe, _why(item)), []).append(name)
         else:
-            print(f"{name or section}: {item.answer} ({item.reason})")
+            print(f"{name or section}: {item.answer} ({_why(item)})")
     for (role, reason), names in sorted(columns.items(), reverse=True):
-        more = f" and {len(names) - SHOWN} more" if len(names) > SHOWN else ""
-        print(f"{role}: {', '.join(names[:SHOWN])}{more} ({reason})")
+        print(f"{role}: {_named(names)} ({reason})")
+    if spec.public:
+        print(f"public: {_named(spec.public)} (a language model may see how values are spread)")
     if guessed:
         print(
             f"warning: columns guessed: {guessed}; correct them with options such as "
             "--categorical, or once and for all with `ageml inspect --save FILE`",
             file=sys.stderr,
         )
+
+
+def _named(names: Sequence[str]) -> str:
+    more = f" and {len(names) - SHOWN} more" if len(names) > SHOWN else ""
+    return ", ".join(names[:SHOWN]) + more
+
+
+def _why(item: "Decision") -> str:
+    return f"according to the model: {item.reason}" if item.source == "model" else item.reason
+
+
+def advised(spec: "BoundSpecification", known: Sequence["Decision"]) -> None:
+    """What a model added from the facts about the data."""
+    for item in spec.inferred:
+        if item not in known:
+            section, _, name = item.path.partition(".")
+            what = f"values of {name}" if section == "ranges" and name else name or section
+            print(f"{what}: {item.answer} ({_why(item)})")
+    for judgment in spec.judgments:
+        because = judgment.answer.evidence if judgment.answer else ""
+        if judgment.failure is not None:
+            because = judgment.failure.message
+        print(f"rule {judgment.rule_id}: {judgment.resolution} ({because})")
+        if judgment.resolution == "applies" and (rule := judgment.rule) is not None:
+            for verb, selected in (("requires", rule.require), ("forbids", rule.forbid)):
+                for step, uses in selected.items():
+                    print(f"  {verb} {step}={' or '.join(uses) or 'any'}")
 
 
 def sampled(rows: int, source_rows: int | None) -> None:

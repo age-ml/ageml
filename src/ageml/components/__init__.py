@@ -10,6 +10,7 @@ from ageml.components.lookup import (
     pipeline_path,
 )
 from ageml.components.metrics import METRICS, require_metric, supports
+from ageml.components.ranges import RANGES
 from ageml.components.registry import COLUMN_TRANSFORMER, COMPONENTS
 from ageml.components.tasks import TASKS
 
@@ -17,6 +18,7 @@ __all__ = [
     "COLUMN_TRANSFORMER",
     "COMPONENTS",
     "METRICS",
+    "RANGES",
     "TASKS",
     "allow_libraries",
     "canonical_value",

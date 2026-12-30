@@ -24,7 +24,16 @@ execution:
   workers: 1 # fits at the same time
   threads: 1 # per fit
   max_fit_time: 5m
-generation: {source: template} # or llm, with `llm: {model: ...}`
+generation: {source: template} # or llm, to let a model write whole pipelines
+
+# A language model helps where rules do not suffice, if it can be reached. Nothing depends on it.
+llm: {provider: ollama, model: "gemma4:31b"} # or null
+assistance:
+  mode: auto # or off, or required
+  columns: true # what doubtful columns are, and the task
+  values: public # it may see how the values of harmless columns are spread; or never
+  ranges: true # the values to try, where `auto` is written below
+  rules: true # those written in plain language below
 
 pipeline:
   - parallel:
@@ -33,96 +42,56 @@ pipeline:
       datetime: date-reading
       text: text-reading
   - choice: [classification, regression, clustering]
-steps:
+steps: # `auto` tries what a language model suggests for the dataset, or else the usual values
   numeric-imputation:
     candidates:
-      simple_imputer@1: {strategy: [median, mean], add_indicator: [false, true]}
-      iterative_imputer@1: {}
+      simple_imputer@1: auto
+      iterative_imputer@1: auto
   scaling:
     optional: true
     candidates:
-      standard_scaler@1: {}
-      min_max_scaler@1: {}
-      robust_scaler@1: {}
+      standard_scaler@1: auto
+      min_max_scaler@1: auto
+      robust_scaler@1: auto
   categorical-imputation:
     candidates:
-      categorical_imputer@1: {strategy: [most_frequent, constant]}
+      categorical_imputer@1: auto
   encoding:
     candidates:
-      one_hot_encoder@1: {min_frequency: [null, 5]}
-      ordinal_encoder@1: {}
+      one_hot_encoder@1: auto
+      ordinal_encoder@1: auto
   date-reading:
     candidates:
-      date_features@1: {cyclical: [false, true]}
+      date_features@1: auto
   text-reading:
     candidates:
-      text_features@1: {n_components: [10, 50], analyzer: [word, char_wb]}
+      text_features@1: auto
   classification:
     candidates:
-      logistic_regression@1: {alpha: {low: 0.001, high: 100.0, log: true}, max_iter: [1000]}
-      decision_tree_classifier@1:
-        max_depth: [null, 3, 5, 10]
-        min_samples_leaf: {low: 1, high: 20}
-      random_forest_classifier@1:
-        n_estimators: [200]
-        max_depth: [null, 5, 10, 20]
-        min_samples_leaf: {low: 1, high: 10}
-        max_features: [sqrt, 0.5, 1.0]
-      hist_gradient_boosting_classifier@1:
-        learning_rate: {low: 0.01, high: 0.3, log: true}
-        max_iter: [100, 300]
-        max_leaf_nodes: [15, 31, 63]
-        min_samples_leaf: {low: 5, high: 50}
-        l2_regularization: [0.0, 0.1, 1.0]
-      svc@1:
-        C: {low: 0.01, high: 100.0, log: true}
-        kernel: [rbf, linear]
-        gamma: [scale, auto]
-      k_neighbors_classifier@1: {n_neighbors: {low: 1, high: 30}, weights: [uniform, distance]}
-      mlp_classifier@1:
-        hidden_layer_sizes: [[32], [64], [64, 32]]
-        alpha: {low: 0.00001, high: 0.1, log: true}
-        max_iter: [500]
+      logistic_regression@1: auto
+      decision_tree_classifier@1: auto
+      random_forest_classifier@1: auto
+      hist_gradient_boosting_classifier@1: auto
+      svc@1: auto
+      k_neighbors_classifier@1: auto
+      mlp_classifier@1: auto
   regression:
     candidates:
-      ridge@1: {alpha: {low: 0.001, high: 100.0, log: true}}
-      elastic_net@1:
-        alpha: {low: 0.0001, high: 10.0, log: true}
-        l1_ratio: [0.1, 0.5, 0.9]
-        max_iter: [5000]
-      decision_tree_regressor@1:
-        max_depth: [null, 3, 5, 10]
-        min_samples_leaf: {low: 1, high: 20}
-      random_forest_regressor@1:
-        n_estimators: [200]
-        max_depth: [null, 5, 10, 20]
-        min_samples_leaf: {low: 1, high: 10}
-        max_features: [sqrt, 0.5, 1.0]
-      hist_gradient_boosting_regressor@1:
-        learning_rate: {low: 0.01, high: 0.3, log: true}
-        max_iter: [100, 300]
-        max_leaf_nodes: [15, 31, 63]
-        min_samples_leaf: {low: 5, high: 50}
-        l2_regularization: [0.0, 0.1, 1.0]
-      svr@1:
-        C: {low: 0.01, high: 100.0, log: true}
-        kernel: [rbf, linear]
-        gamma: [scale, auto]
-        epsilon: {low: 0.001, high: 1.0, log: true}
-      k_neighbors_regressor@1: {n_neighbors: {low: 1, high: 30}, weights: [uniform, distance]}
-      mlp_regressor@1:
-        hidden_layer_sizes: [[32], [64], [64, 32]]
-        alpha: {low: 0.00001, high: 0.1, log: true}
-        max_iter: [500]
+      ridge@1: auto
+      elastic_net@1: auto
+      decision_tree_regressor@1: auto
+      random_forest_regressor@1: auto
+      hist_gradient_boosting_regressor@1: auto
+      svr@1: auto
+      k_neighbors_regressor@1: auto
+      mlp_regressor@1: auto
   clustering:
     candidates:
-      k_means@1: {n_clusters: {low: 2, high: 10}, n_init: [10]}
-      mini_batch_k_means@1: {n_clusters: {low: 2, high: 10}}
-      bisecting_k_means@1: {n_clusters: {low: 2, high: 10}}
-      birch@1: {n_clusters: {low: 2, high: 10}, threshold: {low: 0.05, high: 0.25}}
-      gaussian_mixture@1:
-        n_components: {low: 2, high: 10}
-        covariance_type: [full, tied, diag, spherical]
+      k_means@1: auto
+      mini_batch_k_means@1: auto
+      bisecting_k_means@1: auto
+      birch@1: auto
+      gaussian_mixture@1: auto
 constraints:
   classifiers-by-distance-or-gradient-need-scaling:
     if:
@@ -146,3 +115,13 @@ constraints:
         - random_forest_regressor@1
         - hist_gradient_boosting_regressor@1
     forbid: {clustering: any}
+  # Common sense that names and numbers cannot express. Without a model these have no effect.
+  few-rows-suit-simple-models:
+    describe: With only a few hundred rows, avoid neural networks.
+    soft: true
+  long-tails-suit-robust-scaling:
+    describe: When most numeric columns have extreme values or long tails, use the robust scaler.
+    soft: true
+  many-categories-need-compact-codes:
+    describe: When a categorical column has hundreds of values, do not add a column for each value.
+    soft: true

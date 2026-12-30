@@ -63,3 +63,16 @@ class GenerationPolicy(Record):
 
     source: Literal["template", "llm"] = defaults.SOURCE
     repairs: int = Field(default=defaults.REPAIRS, ge=0)
+    # Components a model wrote enter a pipeline after a person's approval, or after checks alone.
+    approval: Literal["person", "checks"] = defaults.APPROVAL
+    judge: str | None = defaults.JUDGE  # another model of the same provider, to review them
+
+
+class Assistance(Record):
+    """What a language model helps with. All of it has a fallback, so no run depends on it."""
+
+    mode: Literal["auto", "off", "required"] = defaults.ASSISTANCE
+    columns: bool = defaults.ASSIST_COLUMNS  # their kinds and the task, when rules are in doubt
+    values: Literal["public", "never"] = defaults.ASSIST_VALUES  # whose values it may see
+    ranges: bool = defaults.ASSIST_RANGES  # of parameters declared `auto`
+    rules: bool = defaults.ASSIST_RULES  # written in plain language

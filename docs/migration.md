@@ -33,8 +33,8 @@ ageml run --spec specification.yaml --data adult.csv --target class
 | `protocol_output_dir`, `out/` | `~/.ageml/runs`, or `--runs-dir`; one directory per run |
 | Results read from MLflow | `ageml.api.load_run`; MLflow is an [optional view](api.md#mlflow) |
 
-By default no language model is involved: reviewed templates write the pipelines. Ask for one
-with `generation.source: llm`; its source then runs only in a container.
+By default reviewed templates write the pipelines, and a language model only
+[advises](language-models.md). Ask it to write them with `generation.source: llm`; its source then runs only in a container.
 
 ## Specification
 

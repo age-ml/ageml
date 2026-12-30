@@ -8,6 +8,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from ageml.assistance import resolve
 from ageml.components import external_libraries, require_metric
 from ageml.domain import (
     CodeRevision,
@@ -41,7 +42,6 @@ from ageml.planning import (
     RuleOutcome,
     judge,
     members,
-    resolve,
     slots,
 )
 from ageml.runs.edits import Edit, current_revision, known_plans

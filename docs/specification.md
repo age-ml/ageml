@@ -14,6 +14,7 @@ packaged examples in `src/ageml/resources/examples` are validated by the test su
 | `execution` | `workers`, `threads`, `max_fit_time`, `max_attempts` |
 | `seeds` | `planning` selects which plans are proposed, and in which order; `estimator` lists the seeds every configuration is evaluated under; `repeats` repeats [everything](#repeating-an-experiment) |
 | `search`, `generation`, `llm` | [How values are chosen](#search) and [who writes the source](#language-models) |
+| `assistance` | What a [language model helps with](language-models.md) |
 | `pipeline` | [How steps combine](#pipeline); the last one selects the model |
 | `steps` | Activities by name, each with its candidates |
 | `blocks` | Optional; combinations of steps that have a name of their own |
@@ -21,7 +22,8 @@ packaged examples in `src/ageml/resources/examples` are validated by the test su
 
 ## Settings
 
-Every value in `evaluation`, `budget`, `seeds`, `search`, `execution`, `generation` and `llm` can
+Every value in `evaluation`, `budget`, `seeds`, `search`, `execution`, `generation`,
+`assistance` and `llm` can
 be replaced without editing the file. One path gives all its names:
 
 | Specification | Option | Environment variable |
@@ -387,9 +389,10 @@ bounds: `rows`, `numeric_features`, `categorical_features`, `columns_with_missin
 `numeric_with_missing`, `max_categories`, `classes` and `minority_fraction`.
 
 `semantic` states a condition in natural language. While unresolved it is *unknown*: a plan
-is admitted only if the rule would be satisfied either way. With `llm` settings, a model
+is admitted only if the rule would be satisfied either way. If a model can be reached, it
 judges the condition before planning, from the task, the target and feature column names and
-the facts listed above. A verdict counts only at a stated confidence of 0.7 or more; doubt,
+the facts listed above. A whole rule can also be [a sentence](language-models.md#in-a-specification).
+A verdict counts only at a stated confidence of 0.7 or more; doubt,
 failure or an exhausted budget leaves the condition unknown. Judgments never override
 structural or data conditions, and the report keeps each with its evidence.
 
@@ -406,6 +409,9 @@ order; the sample is not claimed to be uniform.
 
 ## Language models
 
+[What a model helps with](language-models.md) has its own page. This is how to reach one, and to let
+it write the source.
+
 ~~~yaml
 llm:
   provider: ollama            # or any that LangChain supports, by its name there
@@ -413,7 +419,7 @@ llm:
   base_url: http://localhost:11434   # the default for ollama
   # api_key_env: MY_KEY              # names a variable; keys are never written here
 generation: {source: llm, repairs: 2}
-budget: {llm_requests: 50}    # judgments, preferences, generation, repairs and retries together
+budget: {llm_requests: 50}    # all of assistance, generation, repairs and retries together
 ~~~
 
 With `generation.source: llm` a model completes one factory per plan. The template writes the
@@ -428,6 +434,8 @@ pass `--image`, or `backend=ContainerBackend(image)`.
 `Broker` to several runs to share that limit; separate processes do not share it.
 `temperature`, `seed`, `max_output_tokens`, `timeout` and `max_attempts` are optional. Some models
 accept no temperature: `temperature: null` sends none.
+
+### Providers
 
 [LangChain](https://docs.langchain.com/oss/python/integrations/providers/overview) reaches the
 provider. Ollama is installed with AGE-ML; any other needs one more package, which the error names:
@@ -446,7 +454,8 @@ turns it on.
 
 A seed is only forwarded: providers do not guarantee the same answer twice.
 With Ollama, `thinking: false` stops models that support it from reasoning before every answer.
-That is much faster and may change the answers; by default the model decides.
+That is much faster and may change the answers; it is the default. `thinking: null` leaves it to
+the model.
 
 ## Evaluation
 
@@ -522,13 +531,12 @@ proposals.
 
 ~~~yaml
 search: {strategy: random, prioritizer: llm, exploration: 0.25}
-llm: {model: gemma4:31b, thinking: false}
 ~~~
 
-With `prioritizer: llm` a model is asked once, before planning, which options it would try first in
+With `prioritizer: llm`, the default, a model is asked once, before planning, which options it would try first in
 the steps where it matters, such as `model: [random_forest_classifier@1, ada_boost_classifier@1]`.
 It sees the steps and their options, the metric, the names and roles of the feature and target
-columns, and aggregate facts about the development rows; never values, test rows or scores.
+columns, and aggregate facts about the development rows; never test rows or scores.
 
 The solver then proposes plans as if those preferences were constraints, and an `exploration` share
 of `budget.plans` without them; `shortlist` can limit the former further. A preference that contradicts the constraints or a more
@@ -539,7 +547,7 @@ the model.
 
 The model can neither admit a plan nor exclude one, and does not affect scores or selection. An
 answer that names an unknown step or option, repeats a step or is malformed is discarded whole,
-and the search proceeds as with `prioritizer: none`, the default. The report's `planning.advice`
+and the search proceeds as with `prioritizer: none`. The report's `planning.advice`
 holds the answer with its reasons and confidence, and `planning.shortlist` the plans. A resumed run keeps them without asking again. The request counts
 towards `budget.llm_requests`.
 

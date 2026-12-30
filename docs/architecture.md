@@ -28,8 +28,9 @@ dependent work. Independent testing follows a frozen winner and exact refitted m
 | `components` | Versioned components, their typed parameters, metrics, and the registry of tasks |
 | `llm` | Requests, prompts, providers and the broker |
 | `specification` | Binding a specification to a dataset by declaration and inspection, records, settings, strict loading, located defects, and the pipeline as a tree of which only the applicable part is planned |
+| `assistance` | What a model says before planning: columns, orders, values to try and rules, and the facts it may see |
 | `pipelines` | Plans as code: compilation, verification and generation by a model |
-| `planning` | Rule semantics, judged conditions, preferences, the solver and the planner |
+| `planning` | Rule semantics, preferences, the solver and the planner |
 | `search` | Which plan and values to try next |
 | `evaluation` | Partitions, trusted scoring and aggregation |
 | `execution` | Jobs, the worker, and local or container backends |
@@ -90,9 +91,14 @@ the labels they are scored against.
 `llm.providers` reaches any provider through LangChain; the `Broker` admits requests to one
 endpoint and retries lost, late or malformed answers. An abandoned request keeps its slot until
 its connection ends. Every attempt is stored as an exchange with its settings, prompt identity,
-text and outcome. `pipelines.generation` and `planning.judgments` build requests and interpret
+text and outcome. `pipelines.generation` and `assistance` build requests and interpret
 answers; neither decides anything alone. The verifier admits source, and the planner applies
 judgments.
+
+`assistance` turns answers into an ordinary specification: columns, domains and rules, each with a
+recorded decision. Planning and search therefore do not know whether a person, a rule or a model
+said something, and a run never asks twice. The first request is made from `Survey`, which has no
+field for a value; later ones from `DataProfile`, which describes only columns found public.
 
 How generation ended is committed once per plan, so a resumed run neither asks again nor
 switches source. Rejected revisions are kept, each naming the revision it repairs and the

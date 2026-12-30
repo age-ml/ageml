@@ -61,14 +61,12 @@ def defects(spec: Specification) -> Iterator[Issue]:
     """What is wrong with a specification whatever the dataset."""
     if spec.generation.source == "llm" and spec.llm is None:
         yield Issue(path="llm", message="generation by an LLM needs llm.model")
-    if spec.search.prioritizer == "llm" and spec.llm is None:
-        yield Issue(path="llm", message="prioritization by an LLM needs llm.model")
     named = list(_name_defects(spec))
     for name, step in spec.steps.items():
         for use, parameters in step.candidates.items():
             named += _candidate_defects(use, parameters, f"steps.{name}.candidates.{use}")
     yield from named
-    yield from _rule_defects(spec)
+    yield from rule_defects(spec)
     if not named:
         named = list(_role_defects(structure(spec)))
         yield from named
@@ -294,7 +292,7 @@ def _planned(nodes: tuple[PlanNode, ...]) -> tuple[Node, ...]:
     )
 
 
-def _rule_defects(spec: Specification) -> Iterator[Issue]:
+def rule_defects(spec: Specification) -> Iterator[Issue]:
     for name, rule in spec.constraints.items():
         path = f"constraints.{name}"
         located = {"if": rule.when.selected, "require": rule.require, "forbid": rule.forbid}

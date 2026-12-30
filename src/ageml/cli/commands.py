@@ -62,10 +62,13 @@ class Invocation(NamedTuple):
         data = api.read_csv(file, inputs)
         decide = questions.ask if questions.interactive() else None
         bound = api.inspect(data, specification, inputs, decide=decide, strict=strict)
-        if any(item.source == "user" for item in bound.inferred):
+        if any(item.source in ("user", "model") for item in bound.inferred):
             data = api.read_csv(file, bound.columns)  # numbers may turn out to be text, or not
         output.sampled(len(data), data.attrs.get(SOURCE_ROWS))
         output.inferred(bound)
+        if bound.llm is not None and bound.seeds.repeats == 1:  # else each repeat asks by itself
+            known, bound = bound.inferred, api.assist(data, bound)
+            output.advised(bound, known)
         return data, bound
 
     def inputs(self) -> "Inputs":
@@ -79,7 +82,8 @@ class Invocation(NamedTuple):
         if self.arguments.dataset is None:
             return Inputs(**given)
         saved = load_inputs(self.arguments.dataset)
-        named = {n for v in given.values() for n in (v if isinstance(v, tuple) else (v,))}
+        roles = {k: v for k, v in given.items() if k not in ("public", "private")}
+        named = {n for v in roles.values() for n in (v if isinstance(v, tuple) else (v,))}
         merged: dict[str, Any] = {"task": given.get("task", saved.task)}
         if "task" not in given and given.get("target", saved.target) != saved.target:
             merged["task"] = None  # that of another target
@@ -88,6 +92,9 @@ class Invocation(NamedTuple):
             if name == "ordinal":
                 orders = {column: order for column, order in value.items() if column not in named}
                 merged[name] = orders | given.get(name, {})
+            elif name in ("public", "private"):
+                other = given.get("private" if name == "public" else "public", ())
+                merged[name] = (*(n for n in value if n not in other), *given.get(name, ()))
             elif isinstance(value, tuple):
                 kept = tuple(item for item in value if item not in named)
                 merged[name] = kept + given.get(name, ())
@@ -192,6 +199,7 @@ def _validate(invocation: Invocation) -> int:
 
 
 def _inspect(invocation: Invocation) -> int:
+    from ageml.assistance import resolve
     from ageml.specification import dump_inputs, dump_specification
 
     arguments = invocation.arguments
@@ -202,6 +210,7 @@ def _inspect(invocation: Invocation) -> int:
         if file is not None and file.exists():
             raise ValueError(f"{file} already exists; name a new file")
     _, bound = invocation.dataset()
+    bound = resolve(bound, bound.judgments)
     for file, dump in wanted.items():
         if file is not None:
             text = dump(bound)

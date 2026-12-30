@@ -12,7 +12,7 @@ from concurrent.futures import TimeoutError as NotReady
 from functools import cached_property
 from typing import TYPE_CHECKING
 
-from ageml.llm.providers import ProviderError, complete, connect
+from ageml.llm.providers import ProviderError, complete, connect, unreachable
 from ageml.llm.records import LLM, RETRYABLE, Completion, Exchange, LLMFailure, LLMRequest
 
 if TYPE_CHECKING:
@@ -76,6 +76,10 @@ class Broker:
         broker = cls(llm, key)
         _ = broker._model  # an unknown or missing provider is an error now, not during a run
         return broker
+
+    def unavailable(self) -> str | None:
+        """Why the endpoint cannot serve this model now, or None if nothing says so."""
+        return unreachable(self.llm, self._key)
 
     def ask(
         self, request: LLMRequest, journal: Journal, stopped: Callable[[], bool] = lambda: False

@@ -31,7 +31,7 @@ REPEATS = 1
 SEARCH_STRATEGY: Final = "grid"
 SEARCH_BATCH = 4
 TURNS: Final = "equal"
-PRIORITIZER: Final = "none"  # plans take turns in their seeded order
+PRIORITIZER: Final = "llm"  # if there is one; otherwise plans take turns in their seeded order
 SHORTLIST = None  # as many plans as EXPLORATION leaves
 EXPLORATION = 0.25
 
@@ -44,11 +44,22 @@ FIT_ATTEMPTS = 2
 # generation
 SOURCE: Final = "template"
 REPAIRS = 2
+APPROVAL: Final = "person"  # who admits components that a model wrote
+JUDGE = None  # the model of `llm` also judges what was written
 
-# llm (the model has no default)
+# assistance: what a language model helps with, when one can be reached
+ASSISTANCE: Final = "auto"  # turned off by itself if the endpoint is unreachable at the start
+ASSIST_COLUMNS = True
+ASSIST_VALUES: Final = "public"  # only of columns that raise no privacy concern
+ASSIST_RANGES = True
+ASSIST_RULES = True
+
+# llm
 LLM_PROVIDER: Final = "ollama"
+LLM_MODEL = "gemma4:31b"
 LLM_BASE_URL = "http://localhost:11434"  # for ollama; others have their own
 LLM_TEMPERATURE = 0.0
+LLM_THINKING = False  # for ollama; reasoning first takes minutes instead of seconds
 LLM_MAX_OUTPUT_TOKENS = 8192
 LLM_TIMEOUT = 300.0
 LLM_ATTEMPTS = 2

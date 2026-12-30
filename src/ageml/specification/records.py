@@ -14,11 +14,12 @@ from pydantic import (
     model_validator,
 )
 
-from ageml.components import COMPONENTS, folded, latest
+from ageml.components import COMPONENTS, RANGES, folded, latest
 from ageml.domain import (
     Choices,
     ColumnKind,
     ColumnRoles,
+    DataProfile,
     EvaluationPlan,
     EvaluationPolicy,
     Family,
@@ -29,8 +30,15 @@ from ageml.domain import (
     Task,
     Value,
 )
-from ageml.llm import LLM
-from ageml.specification.policies import Budget, Execution, GenerationPolicy, SearchPolicy, Seeds
+from ageml.llm import LLM, Exchange, LLMFailure
+from ageml.specification.policies import (
+    Assistance,
+    Budget,
+    Execution,
+    GenerationPolicy,
+    SearchPolicy,
+    Seeds,
+)
 
 # Union tags are in angle brackets, which tells them from the document's own names in locations.
 
@@ -83,14 +91,57 @@ def _candidates(raw: Any) -> Any:
     return listed
 
 
+ANY = "any"
+AUTO = "auto"
+type Auto = Literal["auto"]
+
+
 class Step(Record):
-    """A named activity: exactly one candidate is selected, or none if it is optional."""
+    """A named activity: exactly one candidate is selected, or none if it is optional.
+
+    `auto` in place of a parameter's values, or of all parameters of a candidate, stands for the
+    values worth trying: those a language model suggests for the dataset, or else the catalog's.
+    """
 
     optional: bool = False
     candidates: Annotated[
         Named[Named[DomainSpec]],
-        BeforeValidator(_candidates, json_schema_input_type=dict[str, Named[DomainSpec] | None]),
+        BeforeValidator(
+            _candidates,
+            json_schema_input_type=dict[str, dict[str, DomainSpec | Auto] | Auto | None],
+        ),
     ] = Field(min_length=1)
+    # Which were declared `auto`, by candidate; `any` for all its parameters.
+    automatic: Named[tuple[str, ...]] = Field(default_factory=dict, validate_default=True)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _suggested(cls, raw: Any) -> Any:
+        """Start from the values of the catalog, so that everything after it sees concrete ones."""
+        if not isinstance(raw, Mapping) or not isinstance(raw.get("candidates"), Mapping):
+            return raw
+        automatic = {use: tuple(names) for use, names in (raw.get("automatic") or {}).items()}
+        listed = {}
+        for name, parameters in raw["candidates"].items():
+            use = latest(name) if isinstance(name, str) else name
+            values = RANGES.get(use, {})
+            if isinstance(parameters, str) and parameters == AUTO:
+                automatic[use], parameters = (ANY,), as_tuples(values)
+            elif isinstance(parameters, Mapping):
+                named = [p for p, d in parameters.items() if isinstance(d, str) and d == AUTO]
+                known = (
+                    {folded(p): p for p in COMPONENTS[use].parameters}
+                    if named and (use in COMPONENTS)
+                    else {}
+                )
+                if named:
+                    full = [known.get(folded(p), p) for p in named]
+                    automatic[use] = tuple(full)
+                    parameters = {p: d for p, d in parameters.items() if p not in named} | {
+                        p: as_tuples(values[p]) for p in full if p in values
+                    }
+            listed[name] = parameters
+        return {**raw, "candidates": listed, "automatic": automatic}
 
 
 def _part_form(raw: object) -> str:
@@ -121,9 +172,6 @@ class Block(Record):
         if sum(form is not None for form in (self.sequence, self.parallel, self.choice)) != 1:
             raise ValueError("declare exactly one of sequence, parallel and choice")
         return self
-
-
-ANY = "any"
 
 
 def _selected(raw: Any) -> Any:
@@ -175,6 +223,13 @@ class DataCondition(Record):
             if (bounds := getattr(self, name)) is not None:
                 yield name, bounds
 
+    def holds(self, facts: DataProfile) -> bool:
+        """Whether every condition holds; none does on a fact that the task lacks."""
+        return all(
+            (value := getattr(facts, name)) is not None and bounds.contains(value)
+            for name, bounds in self.declared()
+        )
+
 
 class Condition(Record):
     """Conjunction of step, data and natural-language conditions; empty means always."""
@@ -192,7 +247,10 @@ class Condition(Record):
 
 
 class Rule(Record):
-    """When the condition applies, everything required holds and nothing forbidden does."""
+    """When the condition applies, everything required holds and nothing forbidden does.
+
+    A rule can also be a sentence, which has no effect until a model says what it means.
+    """
 
     model_config = ConfigDict(serialize_by_alias=True, validate_by_name=True)
 
@@ -200,12 +258,46 @@ class Rule(Record):
     require: Named[Selected] = Field(default_factory=dict, validate_default=True)
     forbid: Named[Selected] = Field(default_factory=dict, validate_default=True)
     soft: bool = False
+    describe: str | None = Field(default=None, min_length=1)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _sentence(cls, raw: Any) -> Any:
+        return {"describe": raw} if isinstance(raw, str) else raw
+
+    @property
+    def pending(self) -> bool:
+        """Whether it is still only a sentence."""
+        return not self.require and not self.forbid
 
     @model_validator(mode="after")
     def _consequential(self) -> "Rule":
-        if not self.require and not self.forbid:
-            raise ValueError("declare require or forbid")
+        if self.pending and self.describe is None:
+            raise ValueError("declare require or forbid, or describe the rule in a sentence")
+        if self.pending and self.when != Condition():
+            raise ValueError("a sentence says by itself when it applies; leave out `if`")
         return self
+
+
+type Verdict = Literal["applies", "does-not-apply", "unknown"]
+
+
+class Answer(Record):
+    verdict: Verdict
+    confidence: float = Field(ge=0, le=1)
+    evidence: str
+
+
+class Judgment(Record):
+    """What a model said about one rule, and what the policy made of it."""
+
+    rule_id: str
+    request: str
+    policy: str
+    resolution: Verdict
+    answer: Answer | None = None
+    rule: Rule | None = None  # what a rule in plain language means
+    failure: LLMFailure | None = None
 
 
 class Specification(Record):
@@ -219,7 +311,8 @@ class Specification(Record):
     search: SearchPolicy = SearchPolicy()
     execution: Execution = Execution()
     generation: GenerationPolicy = GenerationPolicy()
-    llm: LLM | None = None
+    assistance: Assistance = Assistance()
+    llm: LLM | None = LLM()
     pipeline: tuple[Part, ...] = Field(min_length=1)
     blocks: Named[Block] = Field(default_factory=dict, validate_default=True)
     steps: Named[Step] = Field(min_length=1)
@@ -230,12 +323,14 @@ class Inputs(ColumnRoles):
     """What a user says about a dataset. The task and the columns left out are inferred."""
 
     task: Task | Family | None = None
+    public: tuple[str, ...] = ()  # columns whose values a language model may see
+    private: tuple[str, ...] = ()
 
 
 class Question(Record):
     """Something to find out about a dataset. More than one option means that it is in doubt."""
 
-    path: str  # `task`, or `columns.` and a name
+    path: str  # `task`, or `columns.` or `privacy.` and a name
     options: tuple[str, ...] = Field(min_length=1)
     reason: str  # the evidence, without values
     guess: str | None  # taken when nobody answers; without one, somebody must
@@ -247,7 +342,7 @@ class Decision(Record):
     path: str
     answer: str
     reason: str
-    source: Literal["rule", "guess", "user"] = "rule"
+    source: Literal["rule", "guess", "user", "model"] = "rule"
     alternative: str | None = None  # what a guess could have been
 
 
@@ -258,6 +353,10 @@ class BoundSpecification(Specification):
     task: Task
     columns: ColumnRoles
     inferred: tuple[Decision, ...] = ()
+    public: tuple[str, ...] = ()  # columns whose values a language model may see
+    assisted: bool = False  # whether a model has said all it can, or there is none
+    judgments: tuple[Judgment, ...] = ()
+    exchanges: tuple[Exchange, ...] = ()  # until a run records them
 
 
 def as_tuples(node: Any) -> Any:

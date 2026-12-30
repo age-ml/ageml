@@ -126,6 +126,8 @@ def _add_inputs(command: argparse.ArgumentParser) -> None:
         ("datetime", "dates"),
         ("text", "sentences"),
         ("ignored", "columns to leave out"),
+        ("public", "columns whose values the language model may see"),
+        ("private", "columns whose values it may not see, whatever it thinks of their names"),
     ):
         group.add_argument(f"--{role}", metavar="COLUMN,...", type=_names, default=(), help=meaning)
     group.add_argument(

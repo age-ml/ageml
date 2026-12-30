@@ -12,6 +12,7 @@ if TYPE_CHECKING:
     from langchain_core.language_models import BaseChatModel
 
 COMPLETE = ("stop", "tool_call")
+PROBE_SECONDS = 5.0
 
 
 class ProviderError(Exception):
@@ -47,6 +48,30 @@ def connect(llm: LLM, key: str | None) -> "BaseChatModel":
     except ImportError as error:
         raise ValueError(str(error)) from error
     return model
+
+
+def unreachable(llm: LLM, key: str | None) -> str | None:
+    """Why an endpoint cannot be used, found without asking the model anything."""
+    import httpx
+
+    if llm.base_url is None:
+        return None  # only a request can tell for the provider's own address
+    ollama = llm.provider == "ollama"
+    address = llm.base_url.rstrip("/") + ("/api/tags" if ollama else "")
+    headers = {"Authorization": f"Bearer {key}"} if key else {}
+    try:
+        answer = httpx.get(address, headers=headers, timeout=PROBE_SECONDS)
+        if not ollama:
+            return None
+        answer.raise_for_status()
+        served = {str(item["name"]) for item in answer.json()["models"]}
+    except httpx.HTTPError as error:
+        return f"{llm.base_url} cannot be reached ({type(error).__name__})"
+    except (ValueError, KeyError, TypeError):
+        return f"{llm.base_url} does not answer like Ollama"
+    if {llm.model, f"{llm.model}:latest"} & served:
+        return None
+    return f"{llm.base_url} has no model {llm.model}; try `ollama pull {llm.model}`"
 
 
 def complete(model: "BaseChatModel", request: LLMRequest) -> Completion:

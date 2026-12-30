@@ -197,13 +197,17 @@ class _Reduction:
             return left
 
         for name, rule in self.spec.constraints.items():
+            if rule.pending:
+                yield name, rule
+                continue
             when, condition = rule.when, alive(rule.when.selected)
             require, forbid = alive(rule.require), alive(rule.forbid)
             if len(condition) < len(when.selected) or not (require or forbid):
                 self.ignored[name] = "it concerns only what does not apply"
                 continue
             certain = Condition(data=when.data, semantic=when.semantic, **condition)
-            yield name, Rule(when=certain, require=require, forbid=forbid, soft=rule.soft)
+            update = {"when": certain, "require": require, "forbid": forbid}
+            yield name, Rule.model_validate({**dict(rule), **update})
 
 
 def _names(parts: tuple[Part, ...], blocks: Mapping[str, Block]) -> Iterator[str]:

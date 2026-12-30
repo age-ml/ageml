@@ -8,26 +8,40 @@ from ageml.specification.defects import (
     is_numeric,
     plan_defects,
     preflight,
+    rule_defects,
 )
 from ageml.specification.dumping import dump_inputs, dump_specification
-from ageml.specification.inspection import Decider, infer
+from ageml.specification.inspection import Advice, Decider, Exposure, Survey, infer
 from ageml.specification.loading import load_inputs, load_specification
-from ageml.specification.policies import Budget, Execution, GenerationPolicy, SearchPolicy, Seeds
+from ageml.specification.policies import (
+    Assistance,
+    Budget,
+    Execution,
+    GenerationPolicy,
+    SearchPolicy,
+    Seeds,
+)
 from ageml.specification.records import (
+    ANY,
+    Answer,
     Block,
     Bounds,
     BoundSpecification,
     Condition,
     DataCondition,
     Decision,
+    DomainSpec,
     Inputs,
+    Judgment,
     Part,
     Question,
     Rule,
     Specification,
     Step,
+    Verdict,
+    as_tuples,
 )
-from ageml.specification.structure import Node, applicable, structure
+from ageml.specification.structure import Node, applicable, structure, taken
 from ageml.specification.values import (
     ISO,
     YEAR_LAST,
@@ -39,8 +53,12 @@ from ageml.specification.values import (
 )
 
 __all__ = [
+    "ANY",
     "ISO",
     "YEAR_LAST",
+    "Advice",
+    "Answer",
+    "Assistance",
     "Block",
     "BoundSpecification",
     "Bounds",
@@ -49,10 +67,13 @@ __all__ = [
     "DataCondition",
     "Decider",
     "Decision",
+    "DomainSpec",
     "Execution",
+    "Exposure",
     "GenerationPolicy",
     "Inputs",
     "Issue",
+    "Judgment",
     "Node",
     "Part",
     "Question",
@@ -62,10 +83,13 @@ __all__ = [
     "Specification",
     "SpecificationError",
     "Step",
+    "Survey",
+    "Verdict",
     "applicable",
     "as_dates",
     "as_features",
     "as_text",
+    "as_tuples",
     "bind",
     "data_defects",
     "day_first",
@@ -78,5 +102,7 @@ __all__ = [
     "load_specification",
     "plan_defects",
     "preflight",
+    "rule_defects",
     "structure",
+    "taken",
 ]

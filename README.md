@@ -12,8 +12,9 @@ Most AutoML tools give you a model and ask for your trust. AGE-ML takes a short,
 only among the pipelines you allow, and records everything it tried.
 
 - **Governed.** A constraint solver ensures that no pipeline breaks your rules.
-- **Agentic, if you want it.** A language model can suggest what to try first, or write the pipelines.
-  Its code is checked against the plan, then runs in a container without a network.
+- **Agentic, within bounds.** A language model reads your columns, your rules in plain words and your
+  data's shape, and suggests what to try. The solver and the scores decide.
+- **Private.** The model first sees column names only. Values that look personal are never described.
 - **Honest scores.** Test rows are set aside before the search, and used once, on the final model.
 - **Reproducible.** Seeds, splits, source code and environment are kept. Interrupted runs resume.
 - **Ready for real tables.** Numbers, categories, dates and text, with missing values.
@@ -36,7 +37,7 @@ pip install "age-ml @ git+https://github.com/age-ml/ageml.git"   # Python 3.12
 ageml run --data churn.csv --target churned
 ~~~
 
-No configuration and no language model needed. AGE-ML works out the rest, and tells you why:
+No configuration needed. AGE-ML works out the rest, and tells you why:
 
 ~~~text
 task: classification (churned has values that are not numbers)
@@ -86,6 +87,7 @@ constraints:
   neighbors-need-scaling:
     if: {classification: k_neighbors_classifier}
     require: {scaling: any}
+  few-rows: {describe: "With only a few hundred rows, avoid deep trees.", soft: true}
 ~~~
 
 ~~~bash
@@ -98,18 +100,26 @@ one for your data, ready to edit. `ageml candidates list` shows the 40 or so bui
 [any other class](docs/specification.md#other-components) can be named by its path: from
 scikit-learn, from a library you allow, such as XGBoost, or from your own package.
 
-## Add a language model
+## The language model
 
-Local or hosted, through [LangChain](https://python.langchain.com). Let it choose what to try first:
+It is on by default, and AGE-ML works without it too: if no model can be reached, it says so and goes
+on with fixed rules. Run one locally with [Ollama](https://ollama.com), or use a hosted one through
+[LangChain](https://python.langchain.com):
 
 ~~~bash
-export AGEML_LLM_MODEL=gemma4:31b AGEML_LLM_BASE_URL=http://localhost:11434
-ageml run --data churn.csv --target churned --search-prioritizer llm
+ollama pull gemma4:31b                                   # the default, on this machine
+export AGEML_LLM_BASE_URL=http://gpu:11434               # or on another one
+ageml run --data churn.csv --target churned
+ageml run --data churn.csv --target churned --assistance-mode off    # or not at all
 ~~~
 
-Or let it write the pipelines, with `--generation-source llm`. That needs Podman and the
-[worker image](CONTRIBUTING.md#worker-image). Either way, it never sees the test rows and cannot
-step outside your specification.
+It says what columns mean, which values are worth trying, what your plain-language rules imply for
+this table, and which pipelines to try first. It never sees test rows, and it cannot step outside your
+specification. [What it does, what it sees and how to turn it down](docs/language-models.md).
+
+It can also write the pipelines, with `--generation-source llm`. Its code is checked against the plan
+and runs in a container without a network, which needs Podman and the
+[worker image](CONTRIBUTING.md#worker-image).
 
 ## Use it from Python
 
@@ -130,6 +140,7 @@ predictions = api.predict(report.directory, data)
 | | |
 |---|---|
 | [Specification](docs/specification.md) | The language: steps, candidates, constraints, budgets |
+| [Language models](docs/language-models.md) | What they help with, what they see, how to turn them down |
 | [Commands and Python API](docs/api.md) | Every operation, reports, storage and [MLflow](docs/api.md#mlflow) |
 | [Examples](src/ageml/resources/examples) | Specifications to start from |
 | [Architecture](docs/architecture.md) | How it works inside |
