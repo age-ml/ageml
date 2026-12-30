@@ -56,9 +56,9 @@ LLM_RETRY_DELAY = 1.0
 LLM_MAX_INFLIGHT = 1
 
 # this machine; never part of a specification
-RUNS_DIR = "runs"
 IMAGE = None  # run fits as local processes
-HOME = "~/.ageml"  # holds mlflow.db and mlruns/
+HOME = "~/.ageml"  # holds runs/ and the local MLflow store: mlflow.db and mlruns/
+RUNS_DIR = None  # `runs` in HOME
 TRACK = None  # yes if MLflow is installed
 MLFLOW_URI = None  # MLFLOW_TRACKING_URI if set, otherwise the store in HOME
 MLFLOW_EXPERIMENT = None  # the name in the specification, otherwise the name of the data file

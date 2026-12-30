@@ -147,13 +147,15 @@ def _plan(invocation: Invocation) -> int:
 
 def _run(invocation: Invocation) -> int:
     from ageml import api
+    from ageml.runs import runs_folder
 
     arguments, specification = invocation.arguments, invocation.specification()
     data = api.read_csv(arguments.data, specification)
     if specification.name is None:
         specification = specification.model_copy(update={"name": arguments.data.stem})
+    local = invocation.local
     options: dict[str, Any] = {
-        "runs_dir": Path(invocation.local.runs_dir),
+        "runs_dir": Path(local.runs_dir) if local.runs_dir else runs_folder(Path(local.home)),
         "backend": invocation.backend(specification.execution.threads),
         "observer": invocation.observer(),
         "finalize": not arguments.search_only,

@@ -25,9 +25,9 @@ FILE_ENV = ".env"
 class Machine(Record):
     """Settings of this machine, which no specification contains."""
 
-    runs_dir: str = defaults.RUNS_DIR
     image: str | None = defaults.IMAGE
     home: str = defaults.HOME
+    runs_dir: str | None = defaults.RUNS_DIR
     track: bool | None = defaults.TRACK
     mlflow_uri: str | None = defaults.MLFLOW_URI
     mlflow_experiment: str | None = defaults.MLFLOW_EXPERIMENT

@@ -44,6 +44,11 @@ class AttemptReport(Record):
     run: str | None = None  # the run that executed it, when it is reused from another
 
 
+def runs_folder(home: Path) -> Path:
+    """Where runs go in AGE-ML's folder, unless they are given another place."""
+    return home / "runs"
+
+
 class RunStore:
     """The only writer of one owned run directory."""
 
@@ -55,7 +60,7 @@ class RunStore:
 
     @classmethod
     def create(cls, runs_dir: Path) -> "RunStore":
-        store = cls(runs_dir / uuid4().hex)
+        store = cls(runs_dir.expanduser() / uuid4().hex)
         store._artifacts.mkdir(parents=True)
         store._work.mkdir()
         with closing(sqlite3.connect(store._database)) as connection:

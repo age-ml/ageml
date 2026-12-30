@@ -13,7 +13,7 @@ from ageml.runs.reports import (
 )
 from ageml.runs.revisions import RevisionPreview
 from ageml.runs.session import Controls
-from ageml.runs.store import SEARCHED, RunStore
+from ageml.runs.store import SEARCHED, RunStore, runs_folder
 
 __all__ = [
     "FILE_REPEATS",
@@ -29,5 +29,6 @@ __all__ = [
     "RunStore",
     "TrialReport",
     "read_run",
+    "runs_folder",
     "unedited",
 ]

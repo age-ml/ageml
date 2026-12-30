@@ -5,6 +5,7 @@ from threading import Event as Flag
 
 import pandas as pd
 
+from ageml import defaults
 from ageml.components import require_metric
 from ageml.domain import Binding, ColumnRoles, EvaluationPlan, PipelinePlan
 from ageml.execution import Backend
@@ -24,6 +25,7 @@ from ageml.runs import (
     read_run,
     repeats,
     revisions,
+    runs_folder,
     unedited,
 )
 from ageml.search import Proposal
@@ -49,6 +51,8 @@ __all__ = [
     "run_plan",
 ]
 
+RUNS_DIR = runs_folder(Path(defaults.HOME))
+
 
 def read_csv(path: Path, specification: Specification) -> pd.DataFrame:
     """Read a CSV file without letting it reinterpret declared categorical values."""
@@ -72,7 +76,7 @@ def run(
     data: pd.DataFrame,
     specification: Specification,
     *,
-    runs_dir: Path,
+    runs_dir: Path = RUNS_DIR,
     backend: Backend | None = None,
     broker: Broker | None = None,
     observer: Observer | None = None,
@@ -88,7 +92,7 @@ def repeat(
     data: pd.DataFrame,
     specification: Specification,
     *,
-    runs_dir: Path,
+    runs_dir: Path = RUNS_DIR,
     backend: Backend | None = None,
     broker: Broker | None = None,
     observer: Observer | None = None,
@@ -129,7 +133,7 @@ def run_plan(
     columns: ColumnRoles,
     plan: PipelinePlan,
     evaluation: EvaluationPlan,
-    runs_dir: Path,
+    runs_dir: Path = RUNS_DIR,
     bindings: tuple[Binding, ...] = (),
     estimator_seed: int = 0,
     backend: Backend | None = None,

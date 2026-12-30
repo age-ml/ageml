@@ -48,10 +48,10 @@ Names mean the latest version of a component; write `standard_scaler@1` to
 ~~~bash
 ageml validate specification.yaml
 ageml plan specification.yaml --data data.csv
-ageml run specification.yaml --data data.csv --runs-dir runs
-ageml resume runs/RUN_ID
-ageml export runs/RUN_ID edit/
-ageml revise runs/RUN_ID --edit edit/ --image localhost/ageml-worker
+ageml run specification.yaml --data data.csv
+ageml resume ~/.ageml/runs/RUN_ID
+ageml export ~/.ageml/runs/RUN_ID edit/
+ageml revise ~/.ageml/runs/RUN_ID --edit edit/ --image localhost/ageml-worker
 ~~~
 
 Change anything without editing the file, through an option, an environment variable or `.env`
@@ -69,7 +69,7 @@ from pathlib import Path
 from ageml.api import load_run, run
 from ageml.specification import load_specification
 
-result = run(frame, load_specification(Path("specification.yaml")), runs_dir=Path("runs"))
+result = run(frame, load_specification(Path("specification.yaml")))
 print(result.best.score)  # validation evidence, the only selection signal
 print(result.final_evaluation)  # one independent test of the frozen, refitted winner
 assert load_run(result.directory) == result
@@ -82,8 +82,9 @@ See the [specification reference](docs/specification.md), the [API reference](do
 packaged [examples](src/ageml/resources/examples) and, for users of version 5, the
 [migration guide](docs/migration.md). Extras: `age-ml[tpe]` for adaptive search,
 `age-ml[imbalance]` for resampling and
-`age-ml[mlflow]` for tracking, which
-then keeps runs in `~/.ageml` unless told otherwise.
+`age-ml[mlflow]` for [tracking](docs/api.md#mlflow).
+
+Everything is kept in [one folder](docs/api.md#storage), `~/.ageml` unless told otherwise.
 
 ## Develop
 

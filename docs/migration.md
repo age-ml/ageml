@@ -30,7 +30,7 @@ ageml run specification.yaml --data adult.csv
 | `budgets.generation_attempts` | `generation.repairs` and `budget.llm_requests` |
 | `retry_on_execution_failure` | No equivalent; only lost workers are retried |
 | `retry_on_semantic_failure` | `generation.repairs: 0` disables repairs; a program checks the source, not a model |
-| `protocol_output_dir`, `out/` | `--runs-dir`; one directory per run |
+| `protocol_output_dir`, `out/` | `~/.ageml/runs`, or `--runs-dir`; one directory per run |
 | Results read from MLflow | `ageml.api.load_run`; MLflow is an [optional view](api.md#mlflow) |
 
 By default no language model is involved: reviewed templates write the pipelines. Ask for one

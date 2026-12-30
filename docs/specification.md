@@ -40,7 +40,7 @@ ageml run spec.yaml --data houses.csv --llm-model qwen3.8:27b-q4_K_M \
 
 Write lists with commas and `none` to clear an optional value. Durations are numbers of seconds
 or use units: `500ms`, `90s`, `30m`, `1h30m`, `2d`. A few settings belong to the machine and
-are never in a specification: `--runs-dir`, `--image`, `--home`, `--track`, `--mlflow-uri` and
+are never in a specification: `--home`, `--runs-dir`, `--image`, `--track`, `--mlflow-uri` and
 `--mlflow-experiment`. In Python, pass `load_specification(file, {"budget.trials": 50})`; the
 library itself reads no `AGEML_` variable. `resume`, `finalize` and `revise` keep the settings
 their run was started with, apart from those of the machine.
@@ -362,7 +362,7 @@ repeat adds to the split, planning, search and estimator seeds, so it holds out 
 and may choose another winner. The first repeat uses the seeds as written, and budgets apply to
 each repeat.
 
-The runs share a folder, `runs/repeats-ID`. The summary gives the mean and sample standard
+The runs share a folder, `~/.ageml/runs/repeats-ID`. The summary gives the mean and sample standard
 deviation of validation and test scores, and how many repeats they cover. `ageml resume` on that
 folder finishes incomplete repeats. Test rows of different repeats overlap, so the deviation
 describes variability between experiments; it is not a confidence interval.

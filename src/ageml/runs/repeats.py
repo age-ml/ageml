@@ -15,7 +15,7 @@ from ageml.specification import Specification
 def start_repeats(
     data: pd.DataFrame, spec: Specification, runs_dir: Path, controls: Controls
 ) -> RepeatReport:
-    directory = Path(runs_dir).resolve() / f"repeats-{uuid4().hex}"
+    directory = Path(runs_dir).expanduser().resolve() / f"repeats-{uuid4().hex}"
     directory.mkdir(parents=True)
     (directory / FILE_REPEATS).write_text(spec.model_dump_json(indent=2), encoding="utf-8")
     return _repeat(directory, data, controls)

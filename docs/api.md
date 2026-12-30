@@ -13,7 +13,7 @@ from ageml.specification import load_specification
 
 spec = load_specification(Path("specification.yaml"))  # a str is read as YAML text
 data = api.read_csv(Path("data.csv"), spec)  # or any pandas DataFrame
-report = api.run(data, spec, runs_dir=Path("runs"))
+report = api.run(data, spec)
 ~~~
 
 ## Operations
@@ -83,6 +83,19 @@ seeds: {planning: 0, search: 0, estimator: [0, 1, 2], final: 0}
 evaluation: {metric: rmse, split_seed: 7, folds: 5}
 ~~~
 
+## Storage
+
+AGE-ML keeps everything in one folder, `~/.ageml` unless `--home` or `AGEML_HOME` names another:
+
+| Content | Purpose | With a tracking server |
+|---|---|---|
+| `runs/RUN_ID/` | State and artifacts of a run, the only evidence AGE-ML reads | stays here |
+| `mlflow.db`, `mlruns/` | The local [MLflow](#mlflow) store | on the server |
+
+`--runs-dir`, or `runs_dir=` in Python, puts runs elsewhere. A run directory holds a copy of the
+data and can be moved or deleted on its own; no run is ever deleted automatically. A server is
+given with `--mlflow-uri http://HOST:5000`.
+
 ## MLflow
 
 `age-ml[mlflow]` adds an optional view of runs in MLflow. AGE-ML never reads it back, so its
@@ -91,21 +104,20 @@ and `revise` use it unless given `--track no`.
 
 | Setting | Meaning |
 |---|---|
-| `--home`, `AGEML_HOME` | Folder of the local store, `~/.ageml` by default: `mlflow.db` and `mlruns/` |
-| `--mlflow-uri`, `AGEML_MLFLOW_URI` | A tracking server instead; `MLFLOW_TRACKING_URI` also works |
+| `--mlflow-uri`, `AGEML_MLFLOW_URI` | A tracking server instead of the [local store](#storage); `MLFLOW_TRACKING_URI` also works |
 | `--mlflow-experiment`, `AGEML_MLFLOW_EXPERIMENT` | Experiment; otherwise the specification's `name`, or the data file's |
 | `--track`, `AGEML_TRACK` | `yes` requires MLflow, `no` turns it off |
 
 ~~~bash
 mlflow ui --backend-store-uri sqlite:///$HOME/.ageml/mlflow.db   # look at the local store
-ageml track runs/RUN_ID --mlflow-uri http://localhost:5000       # send a run again, or elsewhere
+ageml track ~/.ageml/runs/RUN_ID --mlflow-uri http://localhost:5000       # send a run again, or elsewhere
 ~~~
 
 ~~~python
 from ageml.tracking import MlflowObserver, local_store
 
 observer = MlflowObserver(uri=local_store(Path("~/.ageml")), experiment="houses")
-api.run(data, spec, runs_dir=Path("runs"), observer=observer)
+api.run(data, spec, observer=observer)
 ~~~
 
 What appears there:
