@@ -11,7 +11,7 @@ import ageml
 ROOT = Path(ageml.__file__).parent
 # From the inside out. A name may import those before it, never those after.
 LAYERS = (
-    *("defaults", "resources", "domain", "factory", "estimators", "components", "llm"),
+    *("defaults", "resources", "domain", "factory", "estimators", "sampling", "components", "llm"),
     *("specification", "pipelines", "planning", "search", "evaluation", "execution"),
     *("runs", "tracking", "api", "cli", "__main__"),
 )
