@@ -10,7 +10,7 @@ from ageml.components import component
 from ageml.domain import DataProfile
 from ageml.planning.prioritization import OMITTED, Preference
 from ageml.planning.rules import data_holds, members, slots
-from ageml.specification import Node, Rule, Specification, structure
+from ageml.specification import BoundSpecification, Node, Rule, structure
 
 IMPUTATION = "missing-values-need-imputation"  # a built-in rule, named in conflicts
 
@@ -22,7 +22,9 @@ class DeadlineError(Exception):
 class Solver:
     """Z3 translation of the rule semantics over one Boolean per step option."""
 
-    def __init__(self, spec: Specification, facts: DataProfile, remaining: Callable[[], float]):
+    def __init__(
+        self, spec: BoundSpecification, facts: DataProfile, remaining: Callable[[], float]
+    ):
         self.slots, self.members = slots(spec), members(spec)
         self.remaining = remaining
         # Z3's default context is not thread-safe, and runs may plan concurrently.

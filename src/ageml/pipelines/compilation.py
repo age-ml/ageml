@@ -21,13 +21,13 @@ from ageml.domain import (
     digest,
 )
 from ageml.resources import FILE_PIPELINE_TEMPLATE
-from ageml.specification import Node, Specification, structure
+from ageml.specification import BoundSpecification, Node, structure
 
 TEMPLATE_ID = "pipeline@1"
 ANONYMOUS = "columns"  # the step that splits the columns, unless its block has a name
 
 
-def build_plan(spec: Specification, selection: Mapping[str, str | None]) -> PipelinePlan:
+def build_plan(spec: BoundSpecification, selection: Mapping[str, str | None]) -> PipelinePlan:
     """Resolve one candidate (or None) per step id into a plan with owned, typed domains."""
     domains: list[ParameterDomain] = []
 

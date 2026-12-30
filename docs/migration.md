@@ -11,13 +11,13 @@ version. This guide was written against version 5 at commit `b187a66`.
 python -m ageml --spec_path spec.yml --dataset_path adult.csv --target_column class \
   --task classification --validation_metric balanced_accuracy --model_name gemini-2.5-flash
 # 6
-ageml run specification.yaml --data adult.csv
+ageml run --spec specification.yaml --data adult.csv --target class
 ~~~
 
 | Version 5 | Version 6 |
 |---|---|
-| `target_column`, `task` | `columns.target`, `task` in the specification |
-| Column types inferred from data | `columns.numeric`, `columns.categorical`, `columns.ignored`: every column is declared |
+| `target_column`, `task` | `--target`; `--task` only if it cannot be [inferred](specification.md#dataset) |
+| Column types inferred from data | Inferred too, shown, and replaced with `--numeric`, `--categorical` or `--ignored` |
 | `validation_metric`, `maximize` | `evaluation.metric`; the direction is known |
 | `split_seed` | `evaluation.split_seed` |
 | `split_manifest` | No equivalent; the same seed and data give the same partition |
@@ -86,13 +86,13 @@ data use [measured facts](specification.md#constraints), and anything else can b
 | `nn`, `nn_regressor` | `mlp_classifier@1`, `mlp_regressor@1` |
 | `ridge`, `elastic_net`, `svr` | `ridge@1`, `elastic_net@1`, `svr@1` |
 | `linear`, `lasso` | `ridge@1` with `alpha: [0.0]`, `elastic_net@1` with `l1_ratio: [1.0]` |
-| `naive_bayes`, `ada_boost` | Not available |
-| `kbins`, `binarizer`, `power_transformer` | Not available |
-| `select_k_best`, `pca` | Not available |
-| `smote`, `near_miss` | Not available |
+| `naive_bayes`, `ada_boost` | `gaussian_nb@1`, `ada_boost_classifier@1` |
+| `kbins`, `binarizer`, `power_transformer` | `k_bins_discretizer@1`, `binarizer@1`, `power_transformer@1` |
+| `select_k_best`, `pca` | `select_k_best_classification@1` or `select_k_best_regression@1`, `pca@1` |
+| `smote`, `near_miss` | `smote@1`, `near_miss@1` |
 
-Categorical columns, which version 5 left to generated code, need an explicit route with an
-encoder; the [default profiles](specification.md#catalog) show one.
+Categorical columns, which version 5 left to generated code, need a step with an
+encoder; the [default specification](specification.md#default-specification) shows one.
 
 ## Scores are not comparable
 

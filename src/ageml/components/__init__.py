@@ -10,11 +10,13 @@ from ageml.components.registry import (
     latest,
     pipeline_path,
 )
+from ageml.components.tasks import TASKS
 
 __all__ = [
     "COLUMN_TRANSFORMER",
     "COMPONENTS",
     "METRICS",
+    "TASKS",
     "canonical_value",
     "component",
     "folded",

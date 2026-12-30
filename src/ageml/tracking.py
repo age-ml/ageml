@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 from ageml.domain import DatasetSnapshot, PipelinePlan
 from ageml.planning import slots
 from ageml.runs import FILE_REPEATS, ConfigurationReport, Event, Request, RunReport, read_run
-from ageml.specification import applicable
+from ageml.specification import Specification, applicable
 
 if TYPE_CHECKING:
     from mlflow import MlflowClient
@@ -105,7 +105,14 @@ def _log_parent(
     )
     if not known and report.specification is not None:
         client.log_text(
-            parent, report.specification.model_dump_json(indent=2), "specification.json"
+            parent,
+            report.specification.model_dump_json(indent=2, include={*Specification.model_fields}),
+            "specification.json",
+        )
+        client.log_text(
+            parent,
+            report.specification.model_dump_json(indent=2, exclude={*Specification.model_fields}),
+            "dataset.json",
         )
     _log(client, parent, _settings(report.request, report.dataset), _scores(report))
     tags = {NAME: _title(report), NOTE: _summary(report, names), "ageml.reason": report.reason}

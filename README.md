@@ -2,17 +2,34 @@
 
 A clean reimplementation of specification-driven agentic AutoML.
 
-Implemented so far: strict YAML specifications for classification and regression, planned under
+Implemented so far: strict YAML specifications for classification, regression and clustering, planned under
 declarative constraints, compiled into a reviewed template or written by an LLM and verified,
 searched by grid, random or TPE, and executed with complete provenance (roadmap stages S1-S9).
 
-Say what a pipeline may contain, and AGE-ML searches for the best one that obeys your rules:
+Give AGE-ML a table and the column to predict, and it searches for the best pipeline:
+
+~~~bash
+ageml run --data churn.csv --target churned
+~~~
+
+It infers the task, the metric and the kind of every column, and shows each with its reason:
+
+~~~text
+task: classification (churned has values that are not numbers)
+metric: balanced_accuracy (the default for classification)
+numeric: age, income (numbers)
+ignored: customer (a row number)
+categorical: country (text)
+~~~
+
+[Correct what it got wrong](docs/specification.md#dataset) with options such as `--task`,
+`--numeric` and `--ignored`. Without a target, name a task: `--task clustering`.
+
+To decide what a pipeline may contain, write a specification. It names no dataset, so it can serve
+many:
 
 ~~~yaml
 version: 1
-task: classification
-columns: {target: churned, numeric: [age, income], categorical: [country]}
-evaluation: {metric: balanced_accuracy}
 pipeline:
   - parallel:
       numeric: [imputation, scaling]
@@ -46,8 +63,8 @@ Names mean the latest version of a component; write `standard_scaler@1` to
 
 ~~~bash
 ageml validate specification.yaml
-ageml plan specification.yaml --data data.csv
-ageml run specification.yaml --data data.csv
+ageml plan --spec specification.yaml --data churn.csv --target churned
+ageml run --spec specification.yaml --data churn.csv --target churned
 ageml resume ~/.ageml/runs/RUN_ID
 ageml export ~/.ageml/runs/RUN_ID edit/
 ageml revise ~/.ageml/runs/RUN_ID --edit edit/ --image localhost/ageml-worker
@@ -57,25 +74,23 @@ Change anything without editing the file, through an option, an environment vari
 (start from [`.env.example`](.env.example)); `ageml settings` shows what is in effect:
 
 ~~~bash
-ageml run specification.yaml --data data.csv --budget-max-time 30m --seeds-repeats 5
-AGEML_LLM_MODEL=gemma4:31b AGEML_LLM_BASE_URL=http://gpu:11434 ageml run specification.yaml \
-  --data data.csv --generation-source llm --image localhost/ageml-worker
+ageml run --data churn.csv --target churned --budget-max-time 30m --seeds-repeats 5
+AGEML_LLM_MODEL=gemma4:31b AGEML_LLM_BASE_URL=http://gpu:11434 ageml run \
+  --data churn.csv --target churned --generation-source llm --image localhost/ageml-worker
 ~~~
 
 ~~~python
 from pathlib import Path
 
 from ageml.api import load_run, run
-from ageml.specification import load_specification
+from ageml.specification import Inputs, load_specification
 
-result = run(frame, load_specification(Path("specification.yaml")))
+spec = load_specification(Path("specification.yaml"))  # without a file, the default one
+result = run(frame, spec, Inputs(target="churned"))
 print(result.best.score)  # validation evidence, the only selection signal
 print(result.final_evaluation)  # one independent test of the frozen, refitted winner
 assert load_run(result.directory) == result
 ~~~
-
-For clustering, set `task: clustering` and declare no target; there is a default profile for each
-task.
 
 See the [specification reference](docs/specification.md), the [API reference](docs/api.md), the
 packaged [examples](src/ageml/resources/examples) and, for users of version 5, the

@@ -17,8 +17,15 @@ from ageml.domain import (
     Task,
     Value,
 )
-from ageml.specification.records import Block, Part, Specification
-from ageml.specification.structure import Node, applicable, structure, suits
+from ageml.specification.records import Block, BoundSpecification, Part, Specification
+from ageml.specification.structure import (
+    Node,
+    applicable,
+    last_steps,
+    structure,
+    suits,
+    tasks,
+)
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -40,9 +47,16 @@ class SpecificationError(ValueError):
         super().__init__("\n".join(f"{issue.path}: {issue.message}" for issue in issues))
 
 
+# Whether a pipeline can take a kind of columns is only known for certain with a dataset.
+KINDS = (
+    ColumnRoles(numeric=("number",), categorical=("category",)),
+    ColumnRoles(numeric=("number",)),
+    ColumnRoles(categorical=("category",)),
+)
+
+
 def defects(spec: Specification) -> Iterator[Issue]:
-    yield from _target_defects(spec.task, spec.columns)
-    yield from _column_defects(spec.columns)
+    """What is wrong with a specification whatever the dataset."""
     if spec.generation.source == "llm" and spec.llm is None:
         yield Issue(path="llm", message="generation by an LLM needs llm.model")
     if spec.search.prioritizer == "llm" and spec.llm is None:
@@ -56,33 +70,76 @@ def defects(spec: Specification) -> Iterator[Issue]:
     if not named:
         named = list(_role_defects(structure(spec)))
         yield from named
-    if named:
-        yield from _metric_defects(spec, ())
-        return  # the pipeline cannot be followed further
+    metric = spec.evaluation.metric
+    if metric is not None and metric not in METRICS:
+        yield _unknown_metric()
+    elif not named:
+        if not (offered := tasks(spec)):
+            message = f"{metric} measures {METRICS[str(metric)].task}, which no candidate performs"
+            yield Issue(path="evaluation.metric", message=message)
+            return
+        yield from _fact_defects(spec, offered)
+        # Tasks share steps, so they can share defects too.
+        yield from dict.fromkeys(issue for task in offered for issue in _least(spec, task))
+
+
+def bound_defects(spec: BoundSpecification) -> Iterator[Issue]:
+    """What is wrong with a valid specification for one task and its columns."""
+    yield from _target_defects(spec.task, spec.columns)
+    yield from _column_defects(spec.columns)
+    if (metric := METRICS.get(spec.evaluation.metric)) is None:
+        yield _unknown_metric()
+    elif metric.task != spec.task:
+        message = f"{spec.evaluation.metric} does not measure {spec.task}"
+        yield Issue(path="evaluation.metric", message=message)
+    else:
+        yield from _task_defects(spec)
+
+
+def _unknown_metric() -> Issue:
+    return Issue(path="evaluation.metric", message=f"unknown metric; use one of {[*METRICS]}")
+
+
+def _least(spec: Specification, task: Task) -> list[Issue]:
+    """The defects for the columns that suit a specification best."""
+    shared = {name: getattr(spec, name) for name in Specification.model_fields}
+    return min(
+        (
+            list(
+                _task_defects(
+                    BoundSpecification.model_construct(**shared, task=task, columns=columns)
+                )
+            )
+            for columns in KINDS
+        ),
+        key=len,
+    )
+
+
+def _task_defects(spec: BoundSpecification) -> Iterator[Issue]:
     reduced, _ = applicable(spec)
     if not reduced.pipeline:
-        yield from _metric_defects(spec, ())
         yield Issue(path="pipeline", message=f"no candidate performs {spec.task}")
         return
     pipeline = structure(reduced)
-    yield from _metric_defects(spec, _last(pipeline))
+    if spec.evaluation.metric is not None:
+        for step in last_steps(pipeline):
+            for use in step.candidates:
+                try:
+                    supports(use, spec.evaluation.metric)
+                except ValueError as error:
+                    yield Issue(path=f"{step.path}.candidates.{use}", message=str(error))
     yield from _flow_defects(pipeline, spec.columns, spec.task)
 
 
-def _metric_defects(spec: Specification, last: tuple[Node, ...]) -> Iterator[Issue]:
-    metric = METRICS.get(spec.evaluation.metric)
-    if metric is None:
-        yield Issue(path="evaluation.metric", message=f"unknown metric; use one of {[*METRICS]}")
+def _fact_defects(spec: Specification, offered: tuple[Task, ...]) -> Iterator[Issue]:
+    if "classification" in offered:
         return
-    if metric.task != spec.task:
-        message = f"{spec.evaluation.metric} does not measure {spec.task}"
-        yield Issue(path="evaluation.metric", message=message)
-    for step in last:
-        for use in step.candidates:
-            try:
-                supports(use, spec.evaluation.metric)
-            except ValueError as error:
-                yield Issue(path=f"{step.path}.candidates.{use}", message=str(error))
+    for name, rule in spec.constraints.items():
+        for fact, _ in rule.when.data.declared():
+            if fact in ("classes", "minority_fraction"):
+                message = "this fact exists only for classification"
+                yield Issue(path=f"constraints.{name}.if.data.{fact}", message=message)
 
 
 def _name_defects(spec: Specification) -> Iterator[Issue]:
@@ -132,17 +189,9 @@ def _candidate_defects(use: str, parameters: Mapping[str, Domain], path: str) ->
         yield from _domain_defects(use, name, domain, f"{path}.{name}")
 
 
-def _last(node: Node) -> tuple[Node, ...]:
-    """The steps a pipeline can end with."""
-    if node.form == "step":
-        return (node,)
-    ends = {"sequence": node.parts[-1:], "choice": node.parts, "parallel": ()}[node.form]
-    return tuple(step for part in ends for step in _last(part))
-
-
 def _role_defects(pipeline: Node) -> Iterator[Issue]:
     """Models and only models come last, whatever their task."""
-    if not (last := _last(pipeline)):
+    if not (last := last_steps(pipeline)):
         yield Issue(path="pipeline", message="it must end with a model")
         return
     for step in pipeline.steps:
@@ -215,7 +264,7 @@ def _step_flow(
     return produced
 
 
-def plan_defects(spec: Specification, plan: PipelinePlan) -> Iterator[Issue]:
+def plan_defects(spec: BoundSpecification, plan: PipelinePlan) -> Iterator[Issue]:
     """Check a plan as if it were the only pipeline its specification declared."""
     issues: list[Issue] = []
     for node in plan.walk():
@@ -260,11 +309,6 @@ def _rule_defects(spec: Specification) -> Iterator[Issue]:
                 elif foreign := [u for u in uses if u not in spec.steps[target].candidates]:
                     message = f"{', '.join(foreign)}: not a candidate of {target!r}"
                     yield Issue(path=where, message=message)
-        if spec.task != "classification":
-            for fact, _ in rule.when.data.declared():
-                if fact in ("classes", "minority_fraction"):
-                    message = "this fact exists only for classification"
-                    yield Issue(path=f"{path}.if.data.{fact}", message=message)
 
 
 def _target_defects(task: Task, columns: ColumnRoles) -> Iterator[Issue]:
@@ -307,7 +351,7 @@ def _domain_defects(use: str, name: str, domain: Domain, path: str) -> Iterator[
             yield Issue(path=where, message=str(error))
 
 
-def preflight(spec: Specification, data: "pd.DataFrame") -> None:
+def preflight(spec: BoundSpecification, data: "pd.DataFrame") -> None:
     """Reject data or policies this version cannot honor, before any work or output exists."""
     if issues := list(data_defects(spec.task, spec.columns, data)):
         raise SpecificationError(issues)
@@ -337,7 +381,7 @@ def data_defects(task: Task, columns: ColumnRoles, data: "pd.DataFrame") -> Iter
     for path, name in located.items():
         if name not in present:
             yield Issue(path=path, message=f"column {name!r} is not in the data")
-        elif path.startswith("columns.numeric") and not _is_numeric(data[name]):
+        elif path.startswith("columns.numeric") and not is_numeric(data[name]):
             yield Issue(path=path, message=f"column {name!r} is not numeric")
     if columns.target is not None and columns.target in present:
         target = data[columns.target]
@@ -345,11 +389,11 @@ def data_defects(task: Task, columns: ColumnRoles, data: "pd.DataFrame") -> Iter
             yield Issue(path="columns.target", message="the target has missing values")
         elif task == "classification" and target.nunique() < 2:
             yield Issue(path="columns.target", message="the target needs at least two classes")
-        elif task == "regression" and not _is_numeric(target):
+        elif task == "regression" and not is_numeric(target):
             yield Issue(path="columns.target", message="a regression target must be numeric")
 
 
-def _is_numeric(column: "pd.Series") -> bool:
+def is_numeric(column: "pd.Series") -> bool:
     from pandas.api.types import is_bool_dtype, is_numeric_dtype  # slow, and only needed for data
 
     return is_numeric_dtype(column) and not is_bool_dtype(column)

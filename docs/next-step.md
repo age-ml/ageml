@@ -1,7 +1,7 @@
 # Next development slice: S10, the supported classical product
 
 S1-S9 of the [complete roadmap](reimplementation-plan.md) are in place, and so is S10's
-[catalog](specification.md#catalog) with its default profiles, [MLflow view](api.md#mlflow),
+[catalog](specification.md#catalog) with its default specification, [MLflow view](api.md#mlflow),
 [API reference](api.md) and [migration guide](migration.md).
 [Settings](specification.md#settings) from options and environment, repeated experiments and
 [clustering](specification.md#clustering) go beyond the original plan. The

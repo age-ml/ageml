@@ -1,10 +1,10 @@
 # Design: a general specification language
 
-**Status: sections 2 and 3, the language, are implemented** and described in the
-[specification reference](specification.md), except for `evaluation.report` and an optional metric.
-`task` and `columns` are still in the specification until dataset inputs replace them. The taxonomy
-of tasks is settled; sections 4 to 6 are to be built. Version 6 is unreleased, so the new language
-replaces the old one without a compatibility layer.
+**Status:** sections 2 to 4 are implemented and described in the
+[specification reference](specification.md), except for `evaluation.report` and the dataset file. Of
+section 5, the fixed rules over all rows are implemented; other sources and deciders, and the
+warning about columns that look like a group or time, are to come. The taxonomy of tasks is settled,
+and its registry is in `components.tasks`.
 
 What is not marked *proposed* is agreed. Section 7 lists what is still open.
 
@@ -197,7 +197,7 @@ Every answer records its source and reason. A resumed or revised run reuses the 
 The metric follows the task and not the distribution of the target, since the right one depends on
 the cost of errors, which data does not show. Codes such as `40126` look like quantities and must be
 declared. An order such as S < M < L cannot be inferred by rules either; an `ordinal` kind comes
-later. The thresholds for "few" and "many" need trying on the benchmark datasets.
+later. "Few" is at most 30 for now. A row number, which is consecutive whole numbers, is ignored too.
 
 ## 6. Taxonomy of tasks
 
@@ -281,8 +281,8 @@ Later: multi-output regression, multilabel and ordinal classification, survival,
 ## 8. Order of work
 
 1. The language: steps, blocks, constraints and names. Done.
-2. Dataset inputs at launch, the registry of tasks and reported metrics, for the three tasks
-   supported now.
-3. Inspection, tried on the benchmark datasets.
+2. Dataset inputs at launch, the registry of tasks and inference by fixed rules, for the three
+   tasks supported now. Done.
+3. Reported metrics, and pluggable inspection: sampling, a language model, the user.
 4. Anomaly detection, then dimensionality reduction, then ranking.
 5. Forecasting, after its own design.

@@ -6,7 +6,7 @@ Durations are in seconds here; everywhere else they also accept units, such as `
 
 from typing import Final
 
-# evaluation (the metric has no default)
+# evaluation (the metric defaults to that of the task, in `components.tasks`)
 SPLIT_SEED = 0
 TEST_FRACTION = 0.2
 FOLDS = 1  # a holdout of VALIDATION_FRACTION

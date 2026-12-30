@@ -6,6 +6,24 @@ if TYPE_CHECKING:
     from ageml.llm import LLM
     from ageml.planning import PlanningReport
     from ageml.runs import RepeatReport, RevisionPreview, RunReport
+    from ageml.specification import BoundSpecification
+
+
+SHOWN = 8  # columns named before the rest are only counted
+
+
+def inferred(spec: "BoundSpecification") -> None:
+    """What was inferred and why, with together the columns that have the same reason."""
+    columns: dict[tuple[str, str], list[str]] = {}
+    for item in spec.inferred:
+        section, _, name = item.path.partition(".")
+        if section == "columns":
+            columns.setdefault((item.answer, item.reason), []).append(name)
+        else:
+            print(f"{name or section}: {item.answer} ({item.reason})")
+    for (role, reason), names in sorted(columns.items(), reverse=True):
+        more = f" and {len(names) - SHOWN} more" if len(names) > SHOWN else ""
+        print(f"{role}: {', '.join(names[:SHOWN])}{more} ({reason})")
 
 
 def plans(report: "PlanningReport", llm: "LLM | None") -> int:

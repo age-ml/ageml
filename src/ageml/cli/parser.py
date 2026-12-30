@@ -7,7 +7,7 @@ from typing import get_args
 
 from ageml import __version__
 from ageml.cli.settings import LOCAL, SPECIFIED, Setting
-from ageml.domain import Task
+from ageml.domain import Family, Task
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -31,10 +31,15 @@ def build_parser() -> argparse.ArgumentParser:
     listing.add_argument("--task", choices=get_args(Task.__value__))
     show = candidates.add_parser("show", help="describe one, with its parameters and defaults")
     show.add_argument("name", help="such as pca, or pca@1 for one version")
-    for command in (validate, plan, run):
-        command.add_argument("specification", type=Path, help="YAML file")
+    validate.add_argument("specification", type=Path, help="YAML file")
     for command in (plan, run):
-        command.add_argument("--data", type=Path, required=True, help="CSV file")
+        command.add_argument(
+            "--spec",
+            dest="specification",
+            type=Path,
+            help="YAML file; the default covers every task",
+        )
+        _add_inputs(command)
     resume = commands.add_parser("resume", help="continue an interrupted run")
     finalize = commands.add_parser("finalize", help="refit and test the winner of a search")
     export = commands.add_parser("export", help="write a pipeline's source and plan for editing")
@@ -61,6 +66,31 @@ def build_parser() -> argparse.ArgumentParser:
         _add_settings(command, [machine["image"], machine["track"], *tracking])
     _add_settings(track, tracking)
     return parser
+
+
+def _add_inputs(command: argparse.ArgumentParser) -> None:
+    group = command.add_argument_group(
+        "dataset", "What is left out is inferred and shown, except for the group and time columns."
+    )
+    group.add_argument("--data", type=Path, required=True, help="CSV file")
+    group.add_argument("--target", metavar="COLUMN", help="what to predict, if anything")
+    group.add_argument(
+        "--task",
+        choices=[*get_args(Task.__value__), *get_args(Family.__value__)],
+        help="a task, or a family of tasks; needed without a target",
+    )
+    for role, meaning in (
+        ("numeric", "quantities"),
+        ("categorical", "categories, such as codes written as numbers"),
+        ("ignored", "columns to leave out"),
+    ):
+        group.add_argument(f"--{role}", metavar="COLUMN,...", type=_names, default=(), help=meaning)
+    group.add_argument("--group", metavar="COLUMN", help="rows of one group stay on one side")
+    group.add_argument("--time", metavar="COLUMN", help="train on the past, test on the future")
+
+
+def _names(text: str) -> tuple[str, ...]:
+    return tuple(name.strip() for name in text.split(",") if name.strip())
 
 
 def _add_settings(command: argparse.ArgumentParser, settings: Iterable[Setting]) -> None:

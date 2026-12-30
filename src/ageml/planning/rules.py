@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from ageml.domain import DataProfile
-from ageml.specification import Node, Rule, Specification, structure
+from ageml.specification import BoundSpecification, Node, Rule, structure
 
 type Outcome = Literal["satisfied", "violated", "unknown"]
 type Selection = Mapping[str, str | None]
@@ -19,7 +19,7 @@ class Slot:
     options: tuple[str | None, ...]
 
 
-def slots(spec: Specification) -> tuple[Slot, ...]:
+def slots(spec: BoundSpecification) -> tuple[Slot, ...]:
     """Every decision of a specification, in pipeline order."""
 
     def visit(node: Node, avoidable: bool) -> tuple[Slot, ...]:
@@ -31,13 +31,13 @@ def slots(spec: Specification) -> tuple[Slot, ...]:
     return visit(structure(spec), False)
 
 
-def members(spec: Specification) -> Mapping[str, tuple[str, ...]]:
+def members(spec: BoundSpecification) -> Mapping[str, tuple[str, ...]]:
     """The steps behind every name that a rule can use."""
     named = (node for node in structure(spec).walk() if node.name is not None)
     return {str(node.name): tuple(str(step.name) for step in node.steps) for node in named}
 
 
-def well_formed(spec: Specification, selection: Selection) -> bool:
+def well_formed(spec: BoundSpecification, selection: Selection) -> bool:
     options = {slot.step_id: slot.options for slot in slots(spec)}
     return (
         set(selection) == set(options)
@@ -73,7 +73,11 @@ def _holds(name: str, uses: tuple[str, ...], selection: Selection, known: Member
 
 
 def data_holds(rule: Rule, facts: DataProfile) -> bool:
-    return all(bounds.contains(getattr(facts, name)) for name, bounds in rule.when.data.declared())
+    """Whether every condition on the data holds; none does on a fact that the task lacks."""
+    return all(
+        (value := getattr(facts, name)) is not None and bounds.contains(value)
+        for name, bounds in rule.when.data.declared()
+    )
 
 
 def judge(rule: Rule, selection: Selection, facts: DataProfile, known: Members) -> Outcome:
@@ -89,7 +93,7 @@ def judge(rule: Rule, selection: Selection, facts: DataProfile, known: Members) 
     return "violated" if rule.when.semantic is None else "unknown"
 
 
-def admissible(spec: Specification, selection: Selection, facts: DataProfile) -> bool:
+def admissible(spec: BoundSpecification, selection: Selection, facts: DataProfile) -> bool:
     """Whether a selection is well formed and every hard rule is known to be satisfied."""
     known = members(spec)
     return well_formed(spec, selection) and all(

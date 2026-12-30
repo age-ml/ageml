@@ -29,7 +29,15 @@ from ageml.runs import (
     unedited,
 )
 from ageml.search import Proposal
-from ageml.specification import Specification, SpecificationError, data_defects, preflight
+from ageml.specification import (
+    BoundSpecification,
+    Inputs,
+    Specification,
+    SpecificationError,
+    data_defects,
+    infer,
+    preflight,
+)
 
 __all__ = [
     "RepeatReport",
@@ -38,6 +46,7 @@ __all__ = [
     "export_pipeline",
     "export_run",
     "finalize",
+    "inspect",
     "load_repeats",
     "load_run",
     "plan",
@@ -54,27 +63,56 @@ __all__ = [
 RUNS_DIR = runs_folder(Path(defaults.HOME))
 
 
-def read_csv(path: Path, specification: Specification) -> pd.DataFrame:
-    """Read a CSV file without letting it reinterpret declared categorical values."""
-    return pd.read_csv(path, dtype=dict.fromkeys(specification.columns.categorical, "str"))
+def read_csv(path: Path, columns: ColumnRoles | None = None) -> pd.DataFrame:
+    """Read a CSV file, keeping declared categories, and codes such as 007, as the text they are."""
+    columns = columns or ColumnRoles()
+    # shortcut: the file is read twice, sample the first time if large files make it slow
+    text = pd.read_csv(path, dtype="str")
+    coded = [
+        name
+        for name in text.columns
+        if name not in columns.numeric and text[name].str.fullmatch(r"0\d+", na=False).any()
+    ]
+    kept = dict.fromkeys([*columns.categorical, *coded], "str")
+    return pd.read_csv(path, dtype=kept, low_memory=False)
+
+
+def inspect(
+    data: pd.DataFrame, specification: Specification, inputs: Inputs | None = None
+) -> BoundSpecification:
+    """Complete a specification for a dataset, inferring what `inputs` leaves out.
+
+    `plan`, `run` and `repeat` do the same; call this first to see what they would infer.
+    """
+    if isinstance(specification, BoundSpecification):
+        if inputs is not None:
+            raise ValueError("this specification already has the inputs of a dataset")
+        return specification
+    return infer(specification, data, inputs)
 
 
 def plan(
-    data: pd.DataFrame, specification: Specification, *, broker: Broker | None = None
+    data: pd.DataFrame,
+    specification: Specification,
+    inputs: Inputs | None = None,
+    *,
+    broker: Broker | None = None,
 ) -> PlanningReport:
     """Enumerate admissible plans from facts about the development rows only.
 
     With `llm` settings, natural-language conditions are judged first, and with
     `search.prioritizer` the plans that follow a model's preferences are proposed first.
     """
-    preflight(specification, data)
-    journal = Journal(specification.budget.llm_requests)
-    return lifecycle.plan(data, specification, Controls(broker=broker), journal)
+    spec = inspect(data, specification, inputs)
+    preflight(spec, data)
+    journal = Journal(spec.budget.llm_requests)
+    return lifecycle.plan(data, spec, Controls(broker=broker), journal)
 
 
 def run(
     data: pd.DataFrame,
     specification: Specification,
+    inputs: Inputs | None = None,
     *,
     runs_dir: Path = RUNS_DIR,
     backend: Backend | None = None,
@@ -85,12 +123,13 @@ def run(
 ) -> RunReport:
     """Plan, search within budget and, unless told otherwise, finalize the winner."""
     controls = Controls(backend, broker, observer, cancel or Flag(), finalize)
-    return lifecycle.start(data, specification, runs_dir, controls)
+    return lifecycle.start(data, inspect(data, specification, inputs), runs_dir, controls)
 
 
 def repeat(
     data: pd.DataFrame,
     specification: Specification,
+    inputs: Inputs | None = None,
     *,
     runs_dir: Path = RUNS_DIR,
     backend: Backend | None = None,
@@ -103,9 +142,10 @@ def repeat(
 
     Budgets apply to each repeat. The first keeps the specified seeds.
     """
-    preflight(specification, data)
+    spec = inspect(data, specification, inputs)
+    preflight(spec, data)
     controls = Controls(backend, broker, observer, cancel or Flag(), finalize)
-    return repeats.start_repeats(data, specification, runs_dir, controls)
+    return repeats.start_repeats(data, spec, runs_dir, controls)
 
 
 def resume_repeats(

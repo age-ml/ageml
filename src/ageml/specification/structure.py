@@ -4,9 +4,18 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from ageml.components import component
+from ageml.components import METRICS, TASKS, component
 from ageml.domain import ColumnKind, Task
-from ageml.specification.records import ANY, Block, Condition, Part, Rule, Specification, Step
+from ageml.specification.records import (
+    ANY,
+    Block,
+    BoundSpecification,
+    Condition,
+    Part,
+    Rule,
+    Specification,
+    Step,
+)
 
 
 @dataclass(frozen=True)
@@ -69,7 +78,23 @@ def suits(use: str, task: Task) -> bool:
     return {component(use).estimates, component(use).task} <= {None, task}
 
 
-def applicable(spec: Specification) -> tuple[Specification, tuple[str, ...]]:
+def last_steps(node: Node) -> tuple[Node, ...]:
+    """The steps a pipeline can end with."""
+    if node.form == "step":
+        return (node,)
+    ends = {"sequence": node.parts[-1:], "choice": node.parts, "parallel": ()}[node.form]
+    return tuple(step for part in ends for step in last_steps(part))
+
+
+def tasks(spec: Specification) -> tuple[Task, ...]:
+    """The tasks its models can perform and its metric, if it names one, can measure."""
+    models = {component(u).estimates for s in last_steps(structure(spec)) for u in s.candidates}
+    metric = spec.evaluation.metric
+    measured = {*TASKS} if metric is None else {METRICS[metric].task}
+    return tuple(task for task in TASKS if task in models & measured)
+
+
+def applicable(spec: BoundSpecification) -> tuple[BoundSpecification, tuple[str, ...]]:
     """The specification without what the task and the columns make pointless, and what that was.
 
     A requirement on something left out counts as met.
@@ -79,12 +104,12 @@ def applicable(spec: Specification) -> tuple[Specification, tuple[str, ...]]:
 
 @dataclass
 class _Reduction:
-    spec: Specification
+    spec: BoundSpecification
     blocks: dict[str, Block] = field(default_factory=dict)
     steps: dict[str, Step] = field(default_factory=dict)
     ignored: dict[str, str] = field(default_factory=dict)  # reasons
 
-    def result(self) -> tuple[Specification, tuple[str, ...]]:
+    def result(self) -> tuple[BoundSpecification, tuple[str, ...]]:
         pipeline = self._sequence(self.spec.pipeline, last=True) or ()
         reached = set(_names(pipeline, self.blocks))
         blocks = {name: b for name, b in sorted(self.blocks.items()) if name in reached}

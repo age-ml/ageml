@@ -12,14 +12,24 @@ from ruamel.yaml import YAML
 from ruamel.yaml.constructor import DuplicateKeyError
 from ruamel.yaml.error import MarkedYAMLError, YAMLError
 
+from ageml.resources import FILE_DEFAULT_SPECIFICATION
 from ageml.specification.defects import Issue, SpecificationError, defects
 from ageml.specification.records import Specification, as_tuples
 
+# Mistakes that deserve more than "not permitted".
+GIVEN = {
+    "task": "it is not part of a specification; give it with the data, if it cannot be inferred",
+    "columns": "they are not part of a specification; give the target with the data",
+}
+
 
 def load_specification(
-    source: str | Path, overrides: Mapping[str, object] = MappingProxyType({})
+    source: str | Path = FILE_DEFAULT_SPECIFICATION,
+    overrides: Mapping[str, object] = MappingProxyType({}),
 ) -> Specification:
     """Load YAML text, or a file given as a Path, reporting every located defect.
+
+    Without a source, it is the default specification, which covers every task.
 
     `overrides` replaces settings by path, such as `{"budget.trials": 50}`.
     """
@@ -36,7 +46,9 @@ def load_specification(
         spec = Specification.model_validate(_overridden(as_tuples(document), overrides))
     except ValidationError as error:
         issues = [
-            Issue(path=_path(detail["loc"]), message=detail["msg"]) for detail in error.errors()
+            Issue(path=path, message=GIVEN.get(path, detail["msg"]))
+            for detail in error.errors()
+            for path in [_path(detail["loc"])]
         ]
         raise SpecificationError(issues) from None
     if issues := list(defects(spec)):

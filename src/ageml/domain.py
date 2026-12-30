@@ -14,6 +14,7 @@ SCHEMA_VERSION = 1
 
 type Value = bool | int | float | str | tuple[Value, ...] | None
 type Task = Literal["classification", "regression", "clustering"]
+type Family = Literal["prediction", "structure"]
 type Label = bool | int | float | str
 type ColumnKind = Literal["numeric", "categorical"]
 
@@ -193,12 +194,18 @@ class DataProfile(Record):
     minority_fraction: float | None
 
 
-class EvaluationPlan(Record):
-    metric: str
+class EvaluationPolicy(Record):
+    metric: str | None = None  # that of the task
     split_seed: int = defaults.SPLIT_SEED
     test_fraction: float = Field(default=defaults.TEST_FRACTION, gt=0, lt=1)
     folds: int = Field(default=defaults.FOLDS, ge=1)  # 1 is a holdout of validation_fraction
     validation_fraction: float = Field(default=defaults.VALIDATION_FRACTION, gt=0, lt=1)
+
+
+class EvaluationPlan(EvaluationPolicy):
+    """A policy for a known task."""
+
+    metric: str
 
 
 class Fold(Record):

@@ -9,11 +9,11 @@ from ageml.runs.lifecycle import proceed, retained_data, start
 from ageml.runs.reports import FILE_REPEATS, RepeatReport, Request, read_run
 from ageml.runs.session import Controls
 from ageml.runs.store import RunStore
-from ageml.specification import Specification
+from ageml.specification import BoundSpecification
 
 
 def start_repeats(
-    data: pd.DataFrame, spec: Specification, runs_dir: Path, controls: Controls
+    data: pd.DataFrame, spec: BoundSpecification, runs_dir: Path, controls: Controls
 ) -> RepeatReport:
     directory = Path(runs_dir).expanduser().resolve() / f"repeats-{uuid4().hex}"
     directory.mkdir(parents=True)
@@ -39,11 +39,11 @@ def read_repeats(directory: Path) -> RepeatReport:
     return RepeatReport(directory=folder, expected=expected, runs=tuple(runs))
 
 
-def _repeated(directory: Path) -> Specification:
+def _repeated(directory: Path) -> BoundSpecification:
     file = directory / FILE_REPEATS
     if not file.is_file():
         raise ValueError(f"{directory} does not hold repeated runs")
-    return Specification.model_validate_json(file.read_text(encoding="utf-8"))
+    return BoundSpecification.model_validate_json(file.read_text(encoding="utf-8"))
 
 
 def _repeat(directory: Path, data: pd.DataFrame, controls: Controls) -> RepeatReport:
@@ -61,7 +61,7 @@ def _repeat(directory: Path, data: pd.DataFrame, controls: Controls) -> RepeatRe
     return read_repeats(directory)
 
 
-def _reseeded(spec: Specification, index: int) -> Specification:
+def _reseeded(spec: BoundSpecification, index: int) -> BoundSpecification:
     """Shift every seed, far enough that repeats share no estimator seed."""
     seeds, evaluation = spec.seeds, spec.evaluation
     shift = index * (max(seeds.estimator) + 1)

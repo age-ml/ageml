@@ -1,11 +1,5 @@
 # Mixed numeric and categorical columns, each kind with its own preprocessing.
 version: 1
-task: regression
-columns:
-  target: y
-  numeric: [x]
-  categorical: [colour]
-  ignored: [row]
 evaluation:
   metric: rmse
   split_seed: 0

@@ -23,6 +23,8 @@ from ageml.domain import (
     ColumnKind,
     ColumnRoles,
     EvaluationPlan,
+    EvaluationPolicy,
+    Family,
     Range,
     Record,
     Task,
@@ -222,11 +224,11 @@ class Rule(Record):
 
 
 class Specification(Record):
+    """What pipelines to try and how to compare them, for any dataset it suits."""
+
     version: Literal[1]
     name: str | None = Field(default=None, min_length=1)  # groups the runs of one study
-    task: Task
-    columns: ColumnRoles
-    evaluation: EvaluationPlan
+    evaluation: EvaluationPolicy = EvaluationPolicy()
     budget: Budget = Budget()
     seeds: Seeds = Seeds()
     search: SearchPolicy = SearchPolicy()
@@ -237,6 +239,29 @@ class Specification(Record):
     blocks: Named[Block] = Field(default_factory=dict, validate_default=True)
     steps: Named[Step] = Field(min_length=1)
     constraints: Named[Rule] = Field(default_factory=dict, validate_default=True)
+
+
+class Inputs(ColumnRoles):
+    """What a user says about a dataset. The task and the columns left out are inferred."""
+
+    task: Task | Family | None = None
+
+
+class Decision(Record):
+    """Something inferred from a dataset, and why."""
+
+    path: str
+    answer: str
+    reason: str
+
+
+class BoundSpecification(Specification):
+    """A specification completed for one dataset, which is what a run records and executes."""
+
+    evaluation: EvaluationPlan
+    task: Task
+    columns: ColumnRoles
+    inferred: tuple[Decision, ...] = ()
 
 
 def as_tuples(node: Any) -> Any:

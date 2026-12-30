@@ -9,21 +9,27 @@ whose `issues` each have a `path` and a `message`.
 from pathlib import Path
 
 from ageml import api
-from ageml.specification import load_specification
+from ageml.specification import Inputs, load_specification
 
 spec = load_specification(Path("specification.yaml"))  # a str is read as YAML text
-data = api.read_csv(Path("data.csv"), spec)  # or any pandas DataFrame
-report = api.run(data, spec)
+data = api.read_csv(Path("churn.csv"))  # or any pandas DataFrame
+report = api.run(data, spec, Inputs(target="churned"))
 ~~~
+
+`Inputs` holds what you know about the dataset: `target`, `task`, `numeric`, `categorical`,
+`ignored`, `group` and `time`. The rest is [inferred](specification.md#dataset). `inspect` returns
+the completed specification, whose `inferred` lists each answer with its reason; so does
+`report.specification`. Pass either instead of a plain one to repeat a run without inferring again.
 
 ## Operations
 
 | Operation | Purpose | Command |
 |---|---|---|
-| `read_csv(path, specification)` | Read a CSV file, keeping declared categories as text | `--data` |
-| `plan(data, specification)` | List admissible plans without running anything | `ageml plan` |
-| `run(data, specification, runs_dir=)` | Plan, search and finalize | `ageml run` |
-| `repeat(data, specification, runs_dir=)` | Run it `seeds.repeats` times with different seeds | `ageml run --seeds-repeats` |
+| `read_csv(path, columns)` | Read a CSV file, keeping declared categories and codes such as `007` as text | `--data` |
+| `inspect(data, specification, inputs)` | Infer what `inputs` leaves out, without running anything | |
+| `plan(data, specification, inputs)` | List admissible plans without running anything | `ageml plan` |
+| `run(data, specification, inputs, runs_dir=)` | Plan, search and finalize | `ageml run` |
+| `repeat(data, specification, inputs, runs_dir=)` | Run it `seeds.repeats` times with different seeds | `ageml run --seeds-repeats` |
 | `run_plan(data, columns=, plan=, evaluation=, runs_dir=)` | Evaluate one explicit configuration, without a specification | |
 | `resume(directory)` | Continue an interrupted run in the same environment | `ageml resume` |
 | `resume_repeats(directory)` | Finish repeats that are incomplete or missing | `ageml resume` |
@@ -124,7 +130,8 @@ What appears there:
 
 - **Experiment**: one study, such as `houses`.
 - **Run**: `random search · seed 0 · f0b5892d`. Its description names the best configuration, its
-  pipeline and the scores; `specification.json` is what was run. Repeats share the tag
+  pipeline and the scores; `specification.json` is what was run, and `dataset.json` the task
+  and columns it ran on. Repeats share the tag
   `ageml.repeats`.
 - **Child run**: `03 random_forest_classifier · 0fdac548`, a configuration in the order it was
   tried. Each step is a parameter whose value is its component (`scaler = robust_scaler@1`, or

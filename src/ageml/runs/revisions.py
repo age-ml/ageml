@@ -58,7 +58,7 @@ from ageml.runs.session import UNTRUSTED
 from ageml.runs.store import AttemptReport, RunStore
 from ageml.runs.trials import Identities, trial_specs
 from ageml.search import Proposal
-from ageml.specification import Budget, Specification, applicable, plan_defects
+from ageml.specification import BoundSpecification, Budget, applicable, plan_defects
 
 
 class Rework(Record):
@@ -103,7 +103,7 @@ class Draft:
 
     lineage: Lineage
     request: Request
-    specification: Specification | None
+    specification: BoundSpecification | None
     planning: PlanningReport | None
     generations: tuple[Generation, ...]
     proposals: tuple[Proposal, ...]

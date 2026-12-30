@@ -33,12 +33,12 @@ from ageml.planning import PlanningReport
 from ageml.runs.store import SEARCHED, AttemptReport, RunState, RunStore
 from ageml.search import Proposal
 from ageml.specification import (
+    BoundSpecification,
     Budget,
     Execution,
     GenerationPolicy,
     SearchPolicy,
     Seeds,
-    Specification,
 )
 
 FILE_REPEATS = "repeats.json"  # marks a folder holding one run per repeat
@@ -61,9 +61,9 @@ class Request(Record):
     explicit: tuple[Proposal, ...] = ()
 
     @classmethod
-    def of(cls, spec: Specification) -> "Request":
+    def of(cls, spec: BoundSpecification) -> "Request":
         """What a specification says about execution, which is all but its pipelines."""
-        shared = cls.model_fields.keys() & Specification.model_fields.keys()
+        shared = cls.model_fields.keys() & BoundSpecification.model_fields.keys()
         return cls.model_validate({name: getattr(spec, name) for name in shared})
 
 
@@ -97,7 +97,7 @@ class RunReport(Record):
     partition: Partition
     environment: Environment
     lineage: Lineage | None  # set when a revision derived this run from another
-    specification: Specification | None
+    specification: BoundSpecification | None
     planning: PlanningReport | None
     generations: tuple[Generation, ...]
     exchanges: tuple[Exchange, ...]
@@ -233,7 +233,7 @@ def read_run(directory: Path) -> RunReport:
         partition=split,
         environment=store.load("environment", Environment),
         lineage=store.find("lineage", Lineage),
-        specification=store.find("specification", Specification),
+        specification=store.find("specification", BoundSpecification),
         planning=store.find("planning", PlanningReport),
         generations=tuple(store.find_all("generation", Generation)),
         exchanges=tuple(store.exchanges()),

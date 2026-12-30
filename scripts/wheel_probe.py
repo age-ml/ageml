@@ -27,7 +27,8 @@ def run_pipeline(extra: str) -> None:
         }
     )
     specs = {f.name: specification.load_specification(f) for f in examples.glob("*.yaml")}
-    spec = specs["mixed-classification.yaml"]
+    inputs = specification.Inputs(target="y", ignored=("row",))
+    spec = api.inspect(frame, specs["mixed-classification.yaml"], inputs)
     adaptive = spec.model_copy(update={"search": specification.SearchPolicy(strategy="tpe")})
     sampler = specification.Step(candidates={"smote": {}})
     balanced = spec.model_copy(

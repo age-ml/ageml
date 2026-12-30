@@ -25,9 +25,9 @@ dependent work. Independent testing follows a frozen winner and exact refitted m
 |---|---|
 | `domain`, `defaults`, `resources` | Immutable records and identities; default values; packaged files |
 | `factory`, `estimators` | What pipeline source imports from AGE-ML, so their names stay fixed |
-| `components` | Versioned components, their typed parameters, and metrics |
+| `components` | Versioned components, their typed parameters, metrics, and the registry of tasks |
 | `llm` | Requests, prompts, providers and the broker |
-| `specification` | Records, settings, strict loading, located defects, and the pipeline as a tree of which only the applicable part is planned |
+| `specification` | Binding a specification to a dataset by declaration and inspection, records, settings, strict loading, located defects, and the pipeline as a tree of which only the applicable part is planned |
 | `pipelines` | Plans as code: compilation, verification and generation by a model |
 | `planning` | Rule semantics, judged conditions, preferences, the solver and the planner |
 | `search` | Which plan and values to try next |

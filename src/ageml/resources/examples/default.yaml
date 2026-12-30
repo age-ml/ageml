@@ -1,16 +1,11 @@
-# The default regression profile: the whole regression catalog, with rules that keep unsuitable
-# combinations out. Copy it, declare your columns and choose a metric; everything else is ready.
+# The default specification: the whole catalog for every task, with rules that keep unsuitable
+# combinations out. What does not suit a dataset or its task is left out by itself.
 version: 1
-task: regression
-columns:
-  target: target
-  numeric: [number_1, number_2]
-  categorical: [category_1]
 
 # Every constant of an experiment is below. Any of them can also be replaced without editing this
 # file: `trials` in `budget` is --budget-trials or AGEML_BUDGET_TRIALS, and so on.
 evaluation:
-  metric: rmse
+  metric: null # that of the task: balanced_accuracy, rmse or silhouette
   test_fraction: 0.2 # held out until the winner is chosen
   folds: 5 # cross-validation on the rest; 1 means a single validation split
   split_seed: 0
@@ -35,7 +30,7 @@ pipeline:
   - parallel:
       numeric: [numeric-imputation, scaling]
       categorical: [categorical-imputation, encoding]
-  - regression
+  - choice: [classification, regression, clustering]
 steps:
   numeric-imputation:
     candidates:
@@ -54,6 +49,32 @@ steps:
     candidates:
       one_hot_encoder@1: {min_frequency: [null, 5]}
       ordinal_encoder@1: {}
+  classification:
+    candidates:
+      logistic_regression@1: {alpha: {low: 0.001, high: 100.0, log: true}, max_iter: [1000]}
+      decision_tree_classifier@1:
+        max_depth: [null, 3, 5, 10]
+        min_samples_leaf: {low: 1, high: 20}
+      random_forest_classifier@1:
+        n_estimators: [200]
+        max_depth: [null, 5, 10, 20]
+        min_samples_leaf: {low: 1, high: 10}
+        max_features: [sqrt, 0.5, 1.0]
+      hist_gradient_boosting_classifier@1:
+        learning_rate: {low: 0.01, high: 0.3, log: true}
+        max_iter: [100, 300]
+        max_leaf_nodes: [15, 31, 63]
+        min_samples_leaf: {low: 5, high: 50}
+        l2_regularization: [0.0, 0.1, 1.0]
+      svc@1:
+        C: {low: 0.01, high: 100.0, log: true}
+        kernel: [rbf, linear]
+        gamma: [scale, auto]
+      k_neighbors_classifier@1: {n_neighbors: {low: 1, high: 30}, weights: [uniform, distance]}
+      mlp_classifier@1:
+        hidden_layer_sizes: [[32], [64], [64, 32]]
+        alpha: {low: 0.00001, high: 0.1, log: true}
+        max_iter: [500]
   regression:
     candidates:
       ridge@1: {alpha: {low: 0.001, high: 100.0, log: true}}
@@ -85,14 +106,35 @@ steps:
         hidden_layer_sizes: [[32], [64], [64, 32]]
         alpha: {low: 0.00001, high: 0.1, log: true}
         max_iter: [500]
+  clustering:
+    candidates:
+      k_means@1: {n_clusters: {low: 2, high: 10}, n_init: [10]}
+      mini_batch_k_means@1: {n_clusters: {low: 2, high: 10}}
+      bisecting_k_means@1: {n_clusters: {low: 2, high: 10}}
+      birch@1: {n_clusters: {low: 2, high: 10}, threshold: {low: 0.05, high: 0.25}}
+      gaussian_mixture@1:
+        n_components: {low: 2, high: 10}
+        covariance_type: [full, tied, diag, spherical]
 constraints:
-  distances-and-gradients-need-scaled-features:
+  classifiers-by-distance-or-gradient-need-scaling:
+    if:
+      classification: [logistic_regression@1, svc@1, k_neighbors_classifier@1, mlp_classifier@1]
+    require: {scaling: any}
+  regressors-by-distance-or-gradient-need-scaling:
     if: {regression: [ridge@1, elastic_net@1, svr@1, k_neighbors_regressor@1, mlp_regressor@1]}
+    require: {scaling: any}
+  clusters-need-scaling:
+    if: {clustering: any}
     require: {scaling: any}
   only-trees-can-read-ordinal-codes:
     if: {encoding: ordinal_encoder@1}
     require:
+      classification:
+        - decision_tree_classifier@1
+        - random_forest_classifier@1
+        - hist_gradient_boosting_classifier@1
       regression:
         - decision_tree_regressor@1
         - random_forest_regressor@1
         - hist_gradient_boosting_regressor@1
+    forbid: {clustering: any}

@@ -25,9 +25,11 @@ from ageml.cli.settings import (
 )
 
 if TYPE_CHECKING:
+    import pandas as pd
+
     from ageml.execution import ContainerBackend
     from ageml.runs import Observer
-    from ageml.specification import Specification
+    from ageml.specification import BoundSpecification, Specification
 
 
 class Invocation(NamedTuple):
@@ -41,10 +43,26 @@ class Invocation(NamedTuple):
         return Machine(**{s.path: self.given[s.path].value for s in LOCAL if s.path in self.given})
 
     def specification(self) -> "Specification":
+        from ageml.resources import FILE_DEFAULT_SPECIFICATION
         from ageml.specification import load_specification
 
         overrides = {s.path: self.given[s.path].value for s in SPECIFIED if s.path in self.given}
-        return load_specification(self.arguments.specification, overrides)
+        named = self.arguments.specification
+        return load_specification(named or FILE_DEFAULT_SPECIFICATION, overrides)
+
+    def dataset(self) -> "tuple[pd.DataFrame, BoundSpecification]":
+        """The data and the specification completed for it, after showing what was inferred."""
+        from ageml import api
+        from ageml.specification import Inputs
+
+        specification = self.specification()
+        inputs = Inputs(
+            **{n: v for n, v in vars(self.arguments).items() if n in Inputs.model_fields}
+        )
+        data = api.read_csv(self.arguments.data, inputs)
+        bound = api.inspect(data, specification, inputs)
+        output.inferred(bound)
+        return data, bound
 
     def backend(self, threads: int) -> "ContainerBackend | None":
         from ageml.execution import ContainerBackend
@@ -140,8 +158,7 @@ def _validate(invocation: Invocation) -> int:
 def _plan(invocation: Invocation) -> int:
     from ageml import api
 
-    specification = invocation.specification()
-    data = api.read_csv(invocation.arguments.data, specification)
+    data, specification = invocation.dataset()
     return output.plans(api.plan(data, specification), specification.llm)
 
 
@@ -149,8 +166,7 @@ def _run(invocation: Invocation) -> int:
     from ageml import api
     from ageml.runs import runs_folder
 
-    arguments, specification = invocation.arguments, invocation.specification()
-    data = api.read_csv(arguments.data, specification)
+    arguments, (data, specification) = invocation.arguments, invocation.dataset()
     if specification.name is None:
         specification = specification.model_copy(update={"name": arguments.data.stem})
     local = invocation.local

@@ -14,7 +14,7 @@ from typing import Annotated, Any, NamedTuple, get_args, get_origin
 from pydantic import TypeAdapter, ValidationError
 
 from ageml import defaults
-from ageml.domain import EvaluationPlan, Record
+from ageml.domain import EvaluationPolicy, Record
 from ageml.llm import LLM
 from ageml.specification import Budget, Execution, GenerationPolicy, SearchPolicy, Seeds
 
@@ -65,7 +65,7 @@ class Resolved(NamedTuple):
 
 
 SECTIONS: Mapping[str, type[Record]] = {
-    "evaluation": EvaluationPlan,
+    "evaluation": EvaluationPolicy,
     "budget": Budget,
     "seeds": Seeds,
     "search": SearchPolicy,

@@ -14,7 +14,7 @@ from ageml.llm import LLM, Ask, LLMFailure, prompted
 from ageml.planning.judgments import describe
 from ageml.planning.rules import slots
 from ageml.resources import FILE_PREFERENCE_PROMPT
-from ageml.specification import Specification
+from ageml.specification import BoundSpecification
 
 PROMPT_ID = "prefer@1"
 OMITTED = "none"  # how an optional step is left out
@@ -39,7 +39,7 @@ class Advice(Record):
     failure: LLMFailure | None = None
 
 
-def advise(spec: Specification, facts: DataProfile, llm: LLM, ask: Ask) -> Advice | None:
+def advise(spec: BoundSpecification, facts: DataProfile, llm: LLM, ask: Ask) -> Advice | None:
     """Ask once which options to try first, unless there is nothing to choose."""
     choices = {
         slot.step_id: [option or OMITTED for option in slot.options]

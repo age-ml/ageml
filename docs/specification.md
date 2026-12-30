@@ -1,6 +1,7 @@
 # Specification reference (version 1)
 
-A specification is one YAML 1.2 document. `ageml validate FILE` reports every defect with
+A specification says which pipelines to try and how to compare them. It names no dataset: the
+[target and columns](#dataset) are given when a run starts. It is one YAML 1.2 document. `ageml validate FILE` reports every defect with
 its field path; `ageml schema` prints the JSON Schema generated from the same model. The
 packaged examples in `src/ageml/resources/examples` are validated by the test suite.
 
@@ -8,9 +9,7 @@ packaged examples in `src/ageml/resources/examples` are validated by the test su
 |---|---|
 | `version` | The integer 1 |
 | `name` | Optional; groups the runs of one study in MLflow. `ageml run` uses the data file's name |
-| `task` | `classification`, `regression` or [`clustering`](#clustering) |
-| `columns` | Column roles; every data column must be declared |
-| `evaluation` | `metric`, `split_seed`, `test_fraction`, `folds`, `validation_fraction` |
+| `evaluation` | `metric` (that of the task by default), `split_seed`, `test_fraction`, `folds`, `validation_fraction` |
 | `budget` | `trials`, `fits`, `max_time`, `plans`, `max_planning_time` |
 | `execution` | `workers`, `threads`, `max_fit_time`, `max_attempts` |
 | `seeds` | `planning` selects which plans are proposed, and in which order; `estimator` lists the seeds every configuration is evaluated under; `repeats` repeats [everything](#repeating-an-experiment) |
@@ -36,7 +35,7 @@ the values it used. `ageml settings [FILE]` lists every setting, its value and i
 [`.env.example`](../.env.example) lists every variable.
 
 ~~~bash
-ageml run spec.yaml --data houses.csv --llm-model qwen3.8:27b-q4_K_M \
+ageml run --data houses.csv --target price --llm-model qwen3.8:27b-q4_K_M \
   --llm-base-url http://gpu:11434 --budget-max-time 1h30m --seeds-estimator 0,1,2
 ~~~
 
@@ -47,11 +46,38 @@ are never in a specification: `--home`, `--runs-dir`, `--image`, `--track`, `--m
 library itself reads no `AGEML_` variable. `resume`, `finalize` and `revise` keep the settings
 their run was started with, apart from those of the machine.
 
-## Columns
+## Dataset
 
-`target`, `numeric`, `categorical`, `ignored`, `group` and `time` are supported.
-`sample_weight` and `sensitive` are recognized, but data using them fails preflight until
-the matching policy exists: they are never silently dropped.
+~~~bash
+ageml run --data churn.csv --target churned
+ageml run --data wine.csv --target quality --task regression --spec specification.yaml
+ageml run --data customers.csv --task clustering --ignored segment
+~~~
+
+Only `--data` is always needed, and a target unless the task has none. Without `--spec`, the
+[default specification](#default-specification) covers every task. What you do not declare is
+inferred by fixed rules from all rows, shown before the run starts and recorded with it:
+
+| Question | Evidence | Answer |
+|---|---|---|
+| Task (`--task`) | The specification allows only one with a target | That one |
+| | Text, booleans or two distinct values in the target | `classification` |
+| | Numbers with fractions, or more than 30 distinct whole numbers | `regression` |
+| | Fewer distinct whole numbers | None: an error asks you |
+| Metric (`--evaluation-metric`) | The task | `balanced_accuracy`, `rmse` or `silhouette` |
+| Kind of a column (`--numeric`, `--categorical`) | Numbers | `numeric` |
+| | Text, booleans, or digits with leading zeros in the file | `categorical` |
+| Left out (`--ignored`) | Consecutive whole numbers, one per row | `ignored`, as a row number |
+| | Dates, or text that is mostly distinct, such as names and comments | `ignored` |
+
+Check the answers: a code such as `40126` looks like a quantity, so declare it with
+`--categorical`. `--task` also takes a family, `prediction` or `structure`. A forgotten target is an
+error, never a clustering, unless the specification allows nothing else.
+
+`--group` keeps the rows of a group on one side of every split, and `--time` trains on the past and
+tests on the future. They are never inferred, and forgetting one can inflate scores.
+`sample_weight` and `sensitive` exist in `Inputs`, but data using them is refused until they have an
+effect.
 
 ## Pipeline
 
@@ -196,15 +222,15 @@ Two rules follow from these capabilities and need no declaration:
   foreseen, so keep an imputer if new data may have them.
 - `svc@1` gives no probabilities, so it cannot be a candidate under `roc_auc` or `log_loss`.
 
-`default-classification.yaml`, `default-regression.yaml` and `default-clustering.yaml`, among the
-packaged examples, offer the imputers, encoders, common scalers and most models of this catalog, with sensible domains
-and constraints. To start from one:
+### Default specification
+
+Runs without `--spec` use the packaged `default.yaml`. For every task, it offers the imputers,
+encoders, common scalers and most models of this catalog, with sensible domains and constraints. To
+start from it:
 
 ~~~bash
-python -c "from ageml.resources import DIR_EXAMPLES; print((DIR_EXAMPLES / 'default-classification.yaml').read_text())" > specification.yaml
+python -c "from ageml.resources import FILE_DEFAULT_SPECIFICATION as f; print(f.read_text())" > specification.yaml
 ~~~
-
-Then declare your columns.
 
 ## Constraints
 
@@ -227,7 +253,7 @@ candidates. A block can only be `any`, and holds when at least one of its steps 
 rule applies when all of `if` holds; then all of `require` must hold and nothing in `forbid` may.
 Forbidding one candidate therefore leaves its siblings available.
 
-Inside `if`, `data` and `semantic` are conditions of another kind, so no step can have these names.
+A condition on `classes` or `minority_fraction` never holds for a task without classes. Inside `if`, `data` and `semantic` are conditions of another kind, so no step can have these names.
 
 `data` compares facts about the development rows (never the test rows) with inclusive
 bounds: `rows`, `numeric_features`, `categorical_features`, `columns_with_missing`,
@@ -317,7 +343,7 @@ and a test interrupted without a durable outcome is recorded as such, not repeat
 
 ## Clustering
 
-`task: clustering` takes no `columns.target`; list a column of known groups as `ignored`. All else
+`--task clustering` takes no target; give a column of known groups as `--ignored`. All else
 works as for the other tasks: clusters are fitted on training rows and must then label validation
 rows and, for the winner, test rows. Methods that cannot label new rows, such as DBSCAN and
 agglomerative clustering, are therefore not in the catalog.

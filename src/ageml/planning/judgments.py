@@ -10,7 +10,7 @@ from ageml.domain import DataProfile, Record
 from ageml.llm import LLM, Ask, LLMFailure, prompted
 from ageml.planning.rules import data_holds
 from ageml.resources import FILE_JUDGMENT_PROMPT
-from ageml.specification import Rule, Specification
+from ageml.specification import BoundSpecification, Rule
 
 PROMPT_ID = "judge@1"
 POLICY = "confident@1"
@@ -36,7 +36,9 @@ class Judgment(Record):
     failure: LLMFailure | None = None
 
 
-def assess(spec: Specification, facts: DataProfile, llm: LLM, ask: Ask) -> tuple[Judgment, ...]:
+def assess(
+    spec: BoundSpecification, facts: DataProfile, llm: LLM, ask: Ask
+) -> tuple[Judgment, ...]:
     """Judge each semantic condition whose rule the data has not already settled."""
     return tuple(
         _judge(spec, name, rule, facts, llm, ask)
@@ -45,7 +47,7 @@ def assess(spec: Specification, facts: DataProfile, llm: LLM, ask: Ask) -> tuple
     )
 
 
-def describe(spec: Specification, facts: DataProfile) -> str:
+def describe(spec: BoundSpecification, facts: DataProfile) -> str:
     """All that a model may learn about the data: declared names and development aggregates."""
     shown = {
         "task": spec.task,
@@ -58,7 +60,7 @@ def describe(spec: Specification, facts: DataProfile) -> str:
 
 
 def _judge(
-    spec: Specification, name: str, rule: Rule, facts: DataProfile, llm: LLM, ask: Ask
+    spec: BoundSpecification, name: str, rule: Rule, facts: DataProfile, llm: LLM, ask: Ask
 ) -> Judgment:
     request = prompted(
         FILE_JUDGMENT_PROMPT,
@@ -88,7 +90,7 @@ def _judge(
     )
 
 
-def resolve(spec: Specification, judgments: tuple[Judgment, ...]) -> Specification:
+def resolve(spec: BoundSpecification, judgments: tuple[Judgment, ...]) -> BoundSpecification:
     """The rules to plan with: settled conditions become certain, all others stay unknown."""
     resolutions = {judgment.rule_id: judgment.resolution for judgment in judgments}
 

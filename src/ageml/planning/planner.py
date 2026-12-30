@@ -16,7 +16,7 @@ from ageml.planning.judgments import Judgment, assess, resolve
 from ageml.planning.prioritization import Advice, Preference, advise
 from ageml.planning.rules import Outcome, admissible, data_holds, judge, members
 from ageml.planning.solver import DeadlineError, Solver
-from ageml.specification import Specification, applicable
+from ageml.specification import BoundSpecification, applicable
 
 
 class Choice(Record):
@@ -49,7 +49,7 @@ class PlanningReport(Record):
     shortlist: tuple[str, ...] = ()  # fingerprints of the plans that follow the advice
 
 
-def profile(spec: Specification, development: pd.DataFrame) -> DataProfile:
+def profile(spec: BoundSpecification, development: pd.DataFrame) -> DataProfile:
     """Summarize development rows; callers must have removed the test partition."""
     columns = spec.columns
     features = development[list(columns.features)]
@@ -68,7 +68,7 @@ def profile(spec: Specification, development: pd.DataFrame) -> DataProfile:
     )
 
 
-def propose(spec: Specification, development: pd.DataFrame, ask: Ask | None) -> PlanningReport:
+def propose(spec: BoundSpecification, development: pd.DataFrame, ask: Ask | None) -> PlanningReport:
     """Enumerate plans, after a model has judged conditions and, if wanted, given preferences."""
     facts = profile(spec, development)
     spec, ignored = applicable(spec)
@@ -84,7 +84,7 @@ def propose(spec: Specification, development: pd.DataFrame, ask: Ask | None) -> 
 
 
 def enumerate_plans(
-    spec: Specification,
+    spec: BoundSpecification,
     facts: DataProfile,
     preferences: Sequence[Preference] = (),
     *,
@@ -143,7 +143,7 @@ def enumerate_plans(
 
 
 def _planned(
-    spec: Specification, selection: dict[str, str | None], facts: DataProfile
+    spec: BoundSpecification, selection: dict[str, str | None], facts: DataProfile
 ) -> PlannedPipeline:
     if not admissible(spec, selection, facts):
         raise RuntimeError(f"the solver proposed an inadmissible selection: {selection}")

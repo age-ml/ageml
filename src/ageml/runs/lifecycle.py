@@ -31,13 +31,13 @@ from ageml.runs.session import UNTRUSTED, Controls, Session
 from ageml.runs.store import SEARCHED, RunStore
 from ageml.runs.trials import Identities
 from ageml.search import Proposal, Search
-from ageml.specification import Issue, Specification, SpecificationError, preflight
+from ageml.specification import BoundSpecification, Issue, SpecificationError, preflight
 
 PACKAGES = ("age-ml", "numpy", "pandas", "scikit-learn", "scipy", "imbalanced-learn")
 
 
 def plan(
-    data: pd.DataFrame, spec: Specification, controls: Controls, journal: Journal
+    data: pd.DataFrame, spec: BoundSpecification, controls: Controls, journal: Journal
 ) -> PlanningReport:
     """Propose plans from the development rows, asking the run's model if it has one."""
     broker = paired(spec.llm, controls.broker)
@@ -48,7 +48,9 @@ def plan(
     return propose(spec, data.iloc[list(split.development)], ask)
 
 
-def start(data: pd.DataFrame, spec: Specification, runs_dir: Path, controls: Controls) -> RunReport:
+def start(
+    data: pd.DataFrame, spec: BoundSpecification, runs_dir: Path, controls: Controls
+) -> RunReport:
     """Plan, commit a new run and execute it."""
     if spec.seeds.repeats > 1:
         message = "a run is a single repeat; use ageml.api.repeat"
