@@ -47,8 +47,10 @@ class Search:
         *,
         greater_is_better: bool,
         recorded: Iterable[Proposal] = (),
+        shortlist: Sequence[str] = (),
     ) -> None:
         self.policy, self.seed, self.greater_is_better = policy, seed, greater_is_better
+        self.shortlist = shortlist
         self.proposer = f"{policy.strategy}@1"
         if policy.strategy == "grid":
             for declared in (d for plan in plans for d in plan.domains):
@@ -85,7 +87,11 @@ class Search:
         for (name, _), _ in self.history:
             if name in counts:
                 counts[name] += 1
-        for name in sorted(counts, key=lambda name: counts[name]):  # stable: ties keep plan order
+        order = sorted(counts, key=counts.__getitem__)  # stable: ties keep plan order
+        if not self._exploring(len(self.history)):
+            preferred = [name for name in self.shortlist if name in counts]
+            order = list(dict.fromkeys([*sorted(preferred, key=counts.__getitem__), *order]))
+        for name in order:
             bindings = self._propose(name, counts[name], closed)
             if bindings is not None:
                 proposal = Proposal(
@@ -95,6 +101,11 @@ class Search:
                 return proposal
             del self.plans[name]  # its space is covered
         return None
+
+    def _exploring(self, turn: int) -> bool:
+        """Spread the exploration share evenly, by position alone, so that resuming agrees."""
+        share = self.policy.exploration
+        return math.floor((turn + 1) * share) > math.floor(turn * share)
 
     def tell(self, proposal: Proposal, score: float | None) -> None:
         """Report the aggregate of a complete group, or None if it can never have one."""

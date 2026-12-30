@@ -58,8 +58,8 @@ class LLM(Record):
 class LLMRequest(Record):
     """Everything that determines one request, including the prompt template's identity."""
 
-    purpose: Literal["generation", "repair", "judgment"]
-    subject: str  # the plan or rule it is about
+    purpose: Literal["generation", "repair", "judgment", "ranking"]
+    subject: str  # the plan, rule or specification it is about
     llm: LLM
     prompt: str
     prompt_digest: str

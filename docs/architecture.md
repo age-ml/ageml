@@ -34,7 +34,7 @@ dependent work. Independent testing follows a frozen winner and exact refitted m
 
 Create these modules as their first behavior arrives. Current modules:
 defaults, settings, domain, factory (the data-free source contract), registry, specification, rules, planning,
-compilation, verification, llm, generation, judgments, search, evaluation, worker, backends, store, runtime, revisions, finalization, reports, api and tracking.
+compilation, verification, llm, generation, judgments, prioritization, search, evaluation, worker, backends, store, runtime, revisions, finalization, reports, api and tracking.
 `import ageml` stays free of scientific dependencies; users import `ageml.api`.
 
 Each run owns one directory: `state.sqlite` holds the authoritative records and
@@ -102,6 +102,11 @@ save: resuming replays the record. Each proposal is stored in order, naming the 
 Optuna version that made it, before its configuration is admitted. The coordinator tells each
 configuration's outcome once: its aggregate when every seed and fold is in, or none when it can
 no longer have one. Failure is feedback and never a request for new source.
+
+`prioritization` asks a model for a shortlist of the plans the solver admitted, and stores it with
+the planning report. `Search` turns it into a schedule: a turn is exploration or not by its
+position alone, so the schedule needs no state either. Names outside the report are rejected
+before the search sees them, and the search ignores any plan it does not have.
 
 Search is per plan, and plans share the budget by turns. There is no asynchronous mode and no
 pruning, as no component exposes intermediate results yet.

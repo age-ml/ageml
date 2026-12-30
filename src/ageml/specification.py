@@ -250,6 +250,8 @@ def _defects(spec: Specification) -> Iterator[Issue]:
     yield from _column_defects(spec.columns)
     if spec.generation.source == "llm" and spec.llm is None:
         yield Issue(path="llm", message="generation by an LLM needs llm.model")
+    if spec.search.prioritizer == "llm" and spec.llm is None:
+        yield Issue(path="llm", message="prioritization by an LLM needs llm.model")
     metric = METRICS.get(spec.evaluation.metric)
     if metric is None:
         yield Issue(path="evaluation.metric", message=f"unknown metric; use one of {[*METRICS]}")

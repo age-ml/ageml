@@ -159,6 +159,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"{report.status}: {len(report.plans)} plans")
             for planned in report.plans:
                 print("  " + " ".join(f"{c.step_id}={c.candidate_id}" for c in planned.selection))
+            if (ranking := report.ranking) is not None and ranking.answer is not None:
+                assert specification.llm is not None
+                print(f"shortlisted by {specification.llm.model}:")
+                for item in ranking.answer.ranking[: len(ranking.shortlist)]:
+                    print(f"  {item.plan} ({item.confidence:g}): {item.reason}")
+            elif ranking is not None and ranking.failure is not None:
+                print(f"no ranking ({ranking.failure.kind}): {ranking.failure.message}")
             if report.conflicting_rules:
                 print(f"conflicting rules: {', '.join(report.conflicting_rules)}")
             return 0 if report.plans else 1

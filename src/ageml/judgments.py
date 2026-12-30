@@ -2,7 +2,7 @@
 
 import json
 from collections.abc import Iterator
-from typing import Literal
+from typing import Any, Literal
 
 from jinja2 import Environment, StrictUndefined
 from pydantic import Field, ValidationError
@@ -43,15 +43,19 @@ def assess(spec: Specification, facts: DataProfile, llm: LLM, ask: Ask) -> tuple
     return tuple(_judge(spec, rule, facts, llm, ask) for rule in pending)
 
 
-def _judge(spec: Specification, rule: Rule, facts: DataProfile, llm: LLM, ask: Ask) -> Judgment:
-    template = FILE_JUDGMENT_PROMPT.read_text(encoding="utf-8")
-    described = {
+def describe(spec: Specification, facts: DataProfile) -> dict[str, Any]:
+    """All that a model may learn about the data: declared names and development aggregates."""
+    return {
         "task": spec.task,
         "target column": spec.columns.target,
         "numeric feature columns": spec.columns.numeric,
         "categorical feature columns": spec.columns.categorical,
         "development rows": facts.model_dump(mode="json"),
     }
+
+
+def _judge(spec: Specification, rule: Rule, facts: DataProfile, llm: LLM, ask: Ask) -> Judgment:
+    template = FILE_JUDGMENT_PROMPT.read_text(encoding="utf-8")
     request = LLMRequest(
         purpose="judgment",
         subject=rule.id,
@@ -60,7 +64,7 @@ def _judge(spec: Specification, rule: Rule, facts: DataProfile, llm: LLM, ask: A
         prompt_digest=digest(template.encode()),
         text=Environment(undefined=StrictUndefined)
         .from_string(template)
-        .render(statement=rule.when.semantic, facts=json.dumps(described, indent=1)),
+        .render(statement=rule.when.semantic, facts=json.dumps(describe(spec, facts), indent=1)),
         response_schema=json.dumps(Answer.model_json_schema()),
     )
     answer, failure = None, None

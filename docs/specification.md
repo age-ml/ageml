@@ -194,7 +194,7 @@ llm:
   base_url: http://localhost:11434   # the default for ollama
   # api_key_env: GEMINI_API_KEY      # names a variable; keys are never written here
 generation: {source: llm, repairs: 2}
-budget: {llm_requests: 50}    # judgments, generation, repairs and retries together
+budget: {llm_requests: 50}    # judgments, ranking, generation, repairs and retries together
 ~~~
 
 With `generation.source: llm` a model completes one factory per plan. The template writes the
@@ -273,6 +273,26 @@ With template source, the same specification, data and library versions propose 
 configurations whatever the number of workers, as long as fits give the same scores and
 neither time nor lost workers cut the run short. A resumed search continues from its recorded
 proposals.
+
+### Prioritizing plans
+
+~~~yaml
+search: {strategy: random, prioritizer: llm, shortlist: 5, exploration: 0.25}
+budget: {trials: 20, plans: 40}   # more plans than the search could try
+llm: {model: gemma4:31b}
+~~~
+
+With `prioritizer: llm` a model is asked once, before the search, which admissible plans look most
+promising. It sees the plans, the metric, the names and roles of the feature and target columns,
+and aggregate facts about the development rows; never values, test rows or scores. The first
+`shortlist` plans it names share the turns that would otherwise go to all. An `exploration` share
+of turns, which cannot be zero, still follows the usual order over every plan.
+
+The model cannot add a plan, relax a constraint or affect scores and selection. An answer that
+names an unknown plan, repeats one or is malformed is discarded whole, and the search proceeds as
+with `prioritizer: none`, the default. The answer, with its reasons and confidence, is in the
+report's `planning.ranking`; confidence is recorded but not used. A resumed run follows the
+recorded ranking without asking again. The request counts towards `budget.llm_requests`.
 
 ## Execution and budgets
 

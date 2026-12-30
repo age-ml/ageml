@@ -94,6 +94,7 @@ def log_run(report: RunReport, *, uri: str, experiment: str | None = None) -> st
     settings = {
         "task": request.task,
         "search": request.search.strategy,
+        "prioritizer": request.search.prioritizer,
         "source": request.generation.source,
         "trials": request.budget.trials,
         "folds": request.evaluation.folds,

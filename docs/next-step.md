@@ -10,3 +10,6 @@ needs their full campaign and the release itself.
 
 Left open by S7: the Gemini adapter follows Google's documentation but has never met the real
 service, and natural-language explanations of finished runs are not implemented.
+
+E4 was brought forward: [plan prioritization](specification.md#prioritizing-plans) is in place and
+off by default. E1, E2 and E3 have not been started.

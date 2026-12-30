@@ -30,6 +30,9 @@ REPEATS = 1
 # search
 SEARCH_STRATEGY: Final = "grid"
 SEARCH_BATCH = 4
+PRIORITIZER: Final = "none"  # plans take turns in their seeded order
+SHORTLIST = 5
+EXPLORATION = 0.25
 
 # execution
 WORKERS = 1

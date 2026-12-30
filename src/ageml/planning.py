@@ -11,6 +11,7 @@ import z3
 from ageml.compilation import build_plan, unhandled_missing, validate_plan
 from ageml.domain import DataProfile, PipelinePlan, Record
 from ageml.judgments import Judgment
+from ageml.prioritization import Ranking
 from ageml.registry import component
 from ageml.rules import Outcome, Slot, admissible, data_holds, judge, slots
 from ageml.specification import Atom, Rule, Specification
@@ -43,6 +44,7 @@ class PlanningReport(Record):
     conflicting_rules: tuple[str, ...] = ()
     unresolved_rules: tuple[str, ...] = ()
     judgments: tuple[Judgment, ...] = ()
+    ranking: Ranking | None = None
 
 
 def profile(spec: Specification, development: pd.DataFrame) -> DataProfile:
