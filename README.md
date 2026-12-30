@@ -14,32 +14,31 @@ task: classification
 columns: {target: churned, numeric: [age, income], categorical: [country]}
 evaluation: {metric: balanced_accuracy}
 pipeline:
-  - id: features
-    routes:
-      - id: numbers
-        columns: numeric
-        steps:
-          - id: imputer
-            candidates: [{use: simple_imputer}]
-          - id: scaler
-            optional: true
-            candidates: [{use: standard_scaler}, {use: robust_scaler}]
-      - id: categories
-        columns: categorical
-        steps:
-          - id: encoder
-            candidates: [{use: one_hot_encoder}]
-  - id: model
+  - parallel:
+      numeric: [imputation, scaling]
+      categorical: encoding
+  - classification
+steps:
+  imputation:
+    candidates: {simple_imputer: }
+  scaling:
+    optional: true
+    candidates: {standard_scaler: , robust_scaler: }
+  encoding:
+    candidates: {one_hot_encoder: }
+  classification:
     candidates:
-      - use: random_forest_classifier
-        parameters: {n_estimators: [100, 300]}
-      - use: k_neighbors_classifier
-        parameters: {n_neighbors: [3, 10, 30]}
+      random_forest_classifier: {n_estimators: [100, 300]}
+      k_neighbors_classifier: {n_neighbors: [3, 10, 30]}
 constraints:
-  - id: neighbors-need-scaling
-    when: {steps: [{step: model, use: [k_neighbors_classifier]}]}
-    require: [{step: scaler}]
+  neighbors-need-scaling:
+    if: {classification: k_neighbors_classifier}
+    require: {scaling: any}
 ~~~
+
+`pipeline` says how steps combine: one after another in a list, side by side on their own columns
+under `parallel`, or one of several under `choice`. Each step selects one of its `candidates`, and
+each candidate lists values to try for its parameters.
 
 Names mean the latest version of a component; write `standard_scaler@1` to
 [pin one](docs/specification.md#pipeline). `ageml candidates list` shows what you can name, and

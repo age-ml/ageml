@@ -38,8 +38,11 @@ class Judgment(Record):
 
 def assess(spec: Specification, facts: DataProfile, llm: LLM, ask: Ask) -> tuple[Judgment, ...]:
     """Judge each semantic condition whose rule the data has not already settled."""
-    pending = [r for r in spec.constraints if r.when.semantic and data_holds(r, facts)]
-    return tuple(_judge(spec, rule, facts, llm, ask) for rule in pending)
+    return tuple(
+        _judge(spec, name, rule, facts, llm, ask)
+        for name, rule in spec.constraints.items()
+        if rule.when.semantic and data_holds(rule, facts)
+    )
 
 
 def describe(spec: Specification, facts: DataProfile) -> str:
@@ -54,12 +57,14 @@ def describe(spec: Specification, facts: DataProfile) -> str:
     return json.dumps(shown, indent=1)
 
 
-def _judge(spec: Specification, rule: Rule, facts: DataProfile, llm: LLM, ask: Ask) -> Judgment:
+def _judge(
+    spec: Specification, name: str, rule: Rule, facts: DataProfile, llm: LLM, ask: Ask
+) -> Judgment:
     request = prompted(
         FILE_JUDGMENT_PROMPT,
         prompt=PROMPT_ID,
         purpose="judgment",
-        subject=rule.id,
+        subject=name,
         llm=llm,
         schema=Answer.model_json_schema(),
         statement=rule.when.semantic,
@@ -75,7 +80,7 @@ def _judge(spec: Specification, rule: Rule, facts: DataProfile, llm: LLM, ask: A
             failure = LLMFailure(kind="invalid-response", message=str(error))
     confident = answer is not None and answer.confidence >= MIN_CONFIDENCE
     return Judgment(
-        rule_id=rule.id,
+        rule_id=name,
         request=request.fingerprint,
         resolution=answer.verdict if answer is not None and confident else "unknown",
         answer=answer,
@@ -87,14 +92,13 @@ def resolve(spec: Specification, judgments: tuple[Judgment, ...]) -> Specificati
     """The rules to plan with: settled conditions become certain, all others stay unknown."""
     resolutions = {judgment.rule_id: judgment.resolution for judgment in judgments}
 
-    def settled() -> Iterator[Rule]:
-        for rule in spec.constraints:
-            resolution = resolutions.get(rule.id, "unknown")
+    def settled() -> Iterator[tuple[str, Rule]]:
+        for name, rule in spec.constraints.items():
+            resolution = resolutions.get(name, "unknown")
             if resolution == "applies":
-                yield rule.model_copy(
-                    update={"when": rule.when.model_copy(update={"semantic": None})}
-                )
+                certain = rule.when.model_copy(update={"semantic": None})
+                yield name, rule.model_copy(update={"when": certain})
             elif resolution == "unknown":
-                yield rule
+                yield name, rule
 
-    return spec.model_copy(update={"constraints": tuple(settled())})
+    return spec.model_copy(update={"constraints": dict(settled())})

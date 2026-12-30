@@ -1,12 +1,11 @@
 """Pure semantics of pipeline structure and constraints; the authority the solver must match."""
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal
 
-from ageml.components import COLUMN_TRANSFORMER
 from ageml.domain import DataProfile
-from ageml.specification import Atom, Rule, Specification
+from ageml.specification import Node, Rule, Specification, structure
 
 type Outcome = Literal["satisfied", "violated", "unknown"]
 type Selection = Mapping[str, str | None]
@@ -14,68 +13,86 @@ type Selection = Mapping[str, str | None]
 
 @dataclass(frozen=True)
 class Slot:
-    """One decision: exactly one option is chosen; None omits the step."""
+    """One decision: exactly one option is chosen; None leaves the step out."""
 
     step_id: str
     options: tuple[str | None, ...]
-    optional: bool
-    parent: str | None = None
 
 
-def slots(spec: Specification) -> Iterator[Slot]:
+def slots(spec: Specification) -> tuple[Slot, ...]:
     """Every decision of a specification, in pipeline order."""
-    for stage in spec.pipeline:
-        omitted = (None,) if stage.optional else ()
-        if not stage.routes:
-            uses = tuple(candidate.use for candidate in stage.candidates)
-            yield Slot(stage.id, uses + omitted, stage.optional)
-            continue
-        yield Slot(stage.id, (COLUMN_TRANSFORMER, *omitted), stage.optional)
-        for step in (step for route in stage.routes for step in route.steps):
-            uses = tuple(candidate.use for candidate in step.candidates)
-            # Nested steps disappear together with an omitted routing stage.
-            nested = (None,) if step.optional or stage.optional else ()
-            yield Slot(step.id, uses + nested, step.optional, parent=stage.id)
+
+    def visit(node: Node, avoidable: bool) -> tuple[Slot, ...]:
+        avoidable = avoidable or node.optional or (node.form == "choice" and len(node.parts) > 1)
+        if node.form == "step":
+            return (Slot(str(node.name), (*node.candidates, *((None,) if avoidable else ()))),)
+        return tuple(slot for part in node.parts for slot in visit(part, avoidable))
+
+    return visit(structure(spec), False)
+
+
+def members(spec: Specification) -> Mapping[str, tuple[str, ...]]:
+    """The steps behind every name that a rule can use."""
+    named = (node for node in structure(spec).walk() if node.name is not None)
+    return {str(node.name): tuple(str(step.name) for step in node.steps) for node in named}
 
 
 def well_formed(spec: Specification, selection: Selection) -> bool:
-    declared = {slot.step_id: slot for slot in slots(spec)}
-    if set(selection) != set(declared):
-        return False
-    for step_id, slot in declared.items():
-        chosen = selection[step_id]
-        if chosen not in slot.options:
-            return False
-        if slot.parent is not None and selection[slot.parent] is None:
-            if chosen is not None:
-                return False
-        elif chosen is None and not slot.optional:
-            return False
-    return True
+    options = {slot.step_id: slot.options for slot in slots(spec)}
+    return (
+        set(selection) == set(options)
+        and all(chosen in options[step] for step, chosen in selection.items())
+        and _complete(structure(spec), selection)
+    )
 
 
-def holds(atom: Atom, selection: Selection) -> bool:
-    chosen = selection[atom.step]
-    return chosen is not None and (not atom.use or chosen in atom.use)
+def _runs(node: Node, selection: Selection) -> bool:
+    return any(selection[str(step.name)] is not None for step in node.steps)
+
+
+def _complete(node: Node, selection: Selection) -> bool:
+    """Whether a part of the pipeline has all it needs, given that it is there."""
+    if node.optional and not _runs(node, selection):
+        return True
+    if node.form == "step":
+        return _runs(node, selection)
+    if node.form == "choice":
+        running = [part for part in node.parts if _runs(part, selection)]
+        candidates = running or node.parts  # a part of optional steps may be empty
+        return len(running) <= 1 and any(_complete(part, selection) for part in candidates)
+    return all(_complete(part, selection) for part in node.parts)
+
+
+type Members = Mapping[str, tuple[str, ...]]
+
+
+def _holds(name: str, uses: tuple[str, ...], selection: Selection, known: Members) -> bool:
+    """A step or block holds when any of its steps runs, with one of the candidates if given."""
+    running = [selection[step] for step in known[name] if selection[step] is not None]
+    return any(not uses or use in uses for use in running)
 
 
 def data_holds(rule: Rule, facts: DataProfile) -> bool:
     return all(bounds.contains(getattr(facts, name)) for name, bounds in rule.when.data.declared())
 
 
-def judge(rule: Rule, selection: Selection, facts: DataProfile) -> Outcome:
+def judge(rule: Rule, selection: Selection, facts: DataProfile, known: Members) -> Outcome:
     """Three-valued implication: an unresolved condition only passes if it cannot matter."""
-    if not data_holds(rule, facts) or not all(holds(a, selection) for a in rule.when.steps):
+
+    def holding(selected: Mapping[str, tuple[str, ...]]) -> list[bool]:
+        return [_holds(name, uses, selection, known) for name, uses in selected.items()]
+
+    if not data_holds(rule, facts) or not all(holding(rule.when.selected)):
         return "satisfied"
-    if all(holds(a, selection) for a in rule.require) and not any(
-        holds(a, selection) for a in rule.forbid
-    ):
+    if all(holding(rule.require)) and not any(holding(rule.forbid)):
         return "satisfied"
     return "violated" if rule.when.semantic is None else "unknown"
 
 
 def admissible(spec: Specification, selection: Selection, facts: DataProfile) -> bool:
     """Whether a selection is well formed and every hard rule is known to be satisfied."""
+    known = members(spec)
     return well_formed(spec, selection) and all(
-        rule.soft or judge(rule, selection, facts) == "satisfied" for rule in spec.constraints
+        rule.soft or judge(rule, selection, facts, known) == "satisfied"
+        for rule in spec.constraints.values()
     )

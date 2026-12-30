@@ -7,14 +7,17 @@ from typing import Annotated, Any, Literal
 from pydantic import (
     AfterValidator,
     BeforeValidator,
+    ConfigDict,
     Discriminator,
     Field,
     PlainSerializer,
+    SerializerFunctionWrapHandler,
     Tag,
+    WrapSerializer,
     model_validator,
 )
 
-from ageml.components import latest
+from ageml.components import COMPONENTS, folded, latest
 from ageml.domain import (
     Choices,
     ColumnKind,
@@ -28,10 +31,12 @@ from ageml.domain import (
 from ageml.llm import LLM
 from ageml.specification.policies import Budget, Execution, GenerationPolicy, SearchPolicy, Seeds
 
+# Union tags are in angle brackets, which tells them from the document's own names in locations.
+
 
 def _domain_kind(raw: object) -> str:
     listed = isinstance(raw, Choices) or (isinstance(raw, dict) and "values" in raw)
-    return "choices" if listed else "range"
+    return "<choices>" if listed else "<range>"
 
 
 def _domain_input(raw: Any) -> Any:
@@ -42,7 +47,7 @@ def _domain_input(raw: Any) -> Any:
 
 # A YAML list declares choices; a mapping with low/high/log declares a range.
 type DomainSpec = Annotated[
-    Annotated[Choices, Tag("choices")] | Annotated[Range, Tag("range")],
+    Annotated[Choices, Tag("<choices>")] | Annotated[Range, Tag("<range>")],
     Discriminator(_domain_kind),
     BeforeValidator(
         _domain_input,
@@ -51,44 +56,103 @@ type DomainSpec = Annotated[
 ]
 
 
-# Completed on loading, so that everything after it, saved runs included, sees full names.
-type Use = Annotated[str, AfterValidator(latest)]
+def _sorted[T](named: Mapping[str, T]) -> Mapping[str, T]:
+    return MappingProxyType(dict(sorted(named.items())))
 
 
-class Candidate(Record):
-    use: Use
-    parameters: Annotated[
-        Mapping[str, DomainSpec],
-        AfterValidator(MappingProxyType),
-        PlainSerializer(dict),
-    ] = Field(default_factory=dict, validate_default=True)
+def _plain(named: Mapping[str, Any], serialize: SerializerFunctionWrapHandler) -> Any:
+    return serialize(dict(named))
+
+
+# Sorted, so that the order in which a document names things cannot change a run.
+type Named[T] = Annotated[Mapping[str, T], AfterValidator(_sorted), WrapSerializer(_plain)]
+
+
+def _canonical(names: Mapping[Any, Any], full: Mapping[str, str], what: str) -> dict[Any, Any]:
+    found: dict[Any, Any] = {}
+    for name, value in names.items():
+        known = full.get(folded(name), name) if isinstance(name, str) else name
+        if known in found:
+            raise ValueError(f"duplicate {what} {known}")
+        found[known] = value
+    return found
+
+
+def _candidates(raw: Any) -> Any:
+    """Complete names on loading, so that everything after it, saved runs included, sees them."""
+    if not isinstance(raw, Mapping):
+        return raw
+    listed = {}
+    names = {folded(name): latest(name) for name in raw if isinstance(name, str)}
+    if len(names) < len(raw):
+        raise ValueError("duplicate candidate, or one whose name is not text")
+    for use, parameters in _canonical(raw, names, "candidate").items():
+        if use in COMPONENTS and isinstance(parameters, Mapping):
+            known = {folded(name): name for name in COMPONENTS[use].parameters}
+            parameters = _canonical(parameters, known, "parameter")
+        listed[use] = {} if parameters is None else parameters
+    return listed
 
 
 class Step(Record):
-    """One stage: exactly one of its candidates is selected, or none if it is optional."""
+    """A named activity: exactly one candidate is selected, or none if it is optional."""
 
-    id: str = Field(min_length=1)
     optional: bool = False
-    candidates: tuple[Candidate, ...] = ()
+    candidates: Annotated[
+        Named[Named[DomainSpec]],
+        BeforeValidator(_candidates, json_schema_input_type=dict[str, Named[DomainSpec] | None]),
+    ] = Field(min_length=1)
 
 
-class Route(Record):
-    id: str = Field(min_length=1)
-    columns: ColumnKind
-    steps: tuple[Step, ...] = Field(min_length=1)
+def _part_form(raw: object) -> str:
+    if isinstance(raw, str):
+        return "<name>"
+    return "<list>" if isinstance(raw, list | tuple) else "<block>"
 
 
-class Stage(Step):
-    """An outer stage, which may route column kinds instead of naming candidates."""
+# The name of a step or block, a list that stands for a sequence, or a block written in place.
+type Part = Annotated[
+    Annotated[str, Tag("<name>")]
+    | Annotated[tuple[Part, ...], Field(min_length=1), Tag("<list>")]
+    | Annotated[Block, Tag("<block>")],
+    Discriminator(_part_form),
+]
 
-    routes: tuple[Route, ...] = ()
+
+class Block(Record):
+    """Parts one after another, side by side on their own columns, or exactly one of them."""
+
+    optional: bool = False  # all of it or nothing
+    sequence: tuple[Part, ...] | None = Field(default=None, min_length=1)
+    parallel: (
+        Annotated[Mapping[ColumnKind, Part], AfterValidator(_sorted), WrapSerializer(_plain)] | None
+    ) = Field(default=None, min_length=1)
+    choice: tuple[Part, ...] | None = Field(default=None, min_length=1)
+
+    @model_validator(mode="after")
+    def _one_form(self) -> "Block":
+        if sum(form is not None for form in (self.sequence, self.parallel, self.choice)) != 1:
+            raise ValueError("declare exactly one of sequence, parallel and choice")
+        return self
 
 
-class Atom(Record):
-    """True when the step is present and, if `use` is given, selects one of those candidates."""
+ANY = "any"
 
-    step: str
-    use: tuple[Use, ...] = ()
+
+def _selected(raw: Any) -> Any:
+    if raw == ANY:
+        return ()
+    if isinstance(raw, list | tuple) and not raw:
+        raise ValueError("name candidates, or write any")
+    return (raw,) if isinstance(raw, str) else tuple(raw) if isinstance(raw, list) else raw
+
+
+# Alternative candidates; none stands for any of them.
+type Selected = Annotated[
+    tuple[Annotated[str, AfterValidator(latest)], ...],
+    BeforeValidator(_selected, json_schema_input_type=str | tuple[str, ...]),
+    PlainSerializer(lambda uses: list(uses) or ANY),
+]
 
 
 class Bounds(Record):
@@ -128,18 +192,26 @@ class DataCondition(Record):
 class Condition(Record):
     """Conjunction of step, data and natural-language conditions; empty means always."""
 
-    steps: tuple[Atom, ...] = ()
+    model_config = ConfigDict(extra="allow")
+    __pydantic_extra__: dict[str, Selected]
+
     data: DataCondition = DataCondition()
     semantic: str | None = Field(default=None, min_length=1)
 
+    @property
+    def selected(self) -> Mapping[str, tuple[str, ...]]:
+        """What it says about steps and blocks: every key but the declared ones."""
+        return self.__pydantic_extra__ or {}
+
 
 class Rule(Record):
-    """When the condition applies, every required atom holds and no forbidden atom does."""
+    """When the condition applies, everything required holds and nothing forbidden does."""
 
-    id: str = Field(min_length=1)
-    when: Condition = Condition()
-    require: tuple[Atom, ...] = ()
-    forbid: tuple[Atom, ...] = ()
+    model_config = ConfigDict(serialize_by_alias=True, validate_by_name=True)
+
+    when: Condition = Field(default=Condition(), alias="if")
+    require: Named[Selected] = Field(default_factory=dict, validate_default=True)
+    forbid: Named[Selected] = Field(default_factory=dict, validate_default=True)
     soft: bool = False
 
     @model_validator(mode="after")
@@ -161,8 +233,10 @@ class Specification(Record):
     execution: Execution = Execution()
     generation: GenerationPolicy = GenerationPolicy()
     llm: LLM | None = None
-    pipeline: tuple[Stage, ...] = Field(min_length=1)
-    constraints: tuple[Rule, ...] = ()
+    pipeline: tuple[Part, ...] = Field(min_length=1)
+    blocks: Named[Block] = Field(default_factory=dict, validate_default=True)
+    steps: Named[Step] = Field(min_length=1)
+    constraints: Named[Rule] = Field(default_factory=dict, validate_default=True)
 
 
 def as_tuples(node: Any) -> Any:

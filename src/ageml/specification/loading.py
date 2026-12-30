@@ -61,10 +61,6 @@ def _located(error: MarkedYAMLError, message: str) -> Issue:
 
 
 def _path(location: tuple[int | str, ...]) -> str:
-    # The union tag that follows a parameter name is not part of the document.
-    parts = [
-        str(part)
-        for index, part in enumerate(location)
-        if index < 2 or location[index - 2] != "parameters" or part not in ("choices", "range")
-    ]
+    # Tags of unions, and pydantic's mark of a key, are not part of the document.
+    parts = [str(part) for part in location if part != "[key]" and str(part)[:1] != "<"]
     return ".".join(parts) or "document"

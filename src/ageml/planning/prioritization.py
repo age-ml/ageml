@@ -9,7 +9,6 @@ from typing import Any
 
 from pydantic import Field
 
-from ageml.components import COLUMN_TRANSFORMER
 from ageml.domain import DataProfile, Record
 from ageml.llm import LLM, Ask, LLMFailure, prompted
 from ageml.planning.judgments import describe
@@ -45,7 +44,7 @@ def advise(spec: Specification, facts: DataProfile, llm: LLM, ask: Ask) -> Advic
     choices = {
         slot.step_id: [option or OMITTED for option in slot.options]
         for slot in slots(spec)
-        if len(slot.options) > 1 and COLUMN_TRANSFORMER not in slot.options
+        if len(slot.options) > 1
     }
     if not choices:
         return None

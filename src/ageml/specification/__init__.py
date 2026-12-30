@@ -10,38 +10,38 @@ from ageml.specification.defects import (
 from ageml.specification.loading import load_specification
 from ageml.specification.policies import Budget, Execution, GenerationPolicy, SearchPolicy, Seeds
 from ageml.specification.records import (
-    Atom,
+    Block,
     Bounds,
-    Candidate,
     Condition,
     DataCondition,
-    Route,
+    Part,
     Rule,
     Specification,
-    Stage,
     Step,
 )
+from ageml.specification.structure import Node, applicable, structure
 
 __all__ = [
-    "Atom",
+    "Block",
     "Bounds",
     "Budget",
-    "Candidate",
     "Condition",
     "DataCondition",
     "Execution",
     "GenerationPolicy",
     "Issue",
-    "Route",
+    "Node",
+    "Part",
     "Rule",
     "SearchPolicy",
     "Seeds",
     "Specification",
     "SpecificationError",
-    "Stage",
     "Step",
+    "applicable",
     "data_defects",
     "load_specification",
     "plan_defects",
     "preflight",
+    "structure",
 ]

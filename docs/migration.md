@@ -57,23 +57,23 @@ constraints:
 
 ~~~yaml
 # 6
-pipeline:                       # the order of the list is the order of the pipeline
-  - id: normalization
-    optional: true              # was the default; now steps are mandatory unless optional
+pipeline: [normalization, classification]  # the order of the list is the order of the pipeline
+steps:
+  normalization:
+    optional: true  # was the default; now steps are mandatory unless optional
     candidates:
-      - use: min_max_scaler@1
-        parameters: {feature_range: [[0, 1]]}
-  - id: model                   # one task per specification, so one final step
+      min_max_scaler: {feature_range: [[0, 1]]}
+  classification:
     candidates:
-      - use: k_neighbors_classifier@1
-        parameters: {n_neighbors: [5, 11]}
+      k_neighbors_classifier: {n_neighbors: [5, 11]}
 constraints:
-  - id: neighbours-need-scaling
-    when: {steps: [{step: model, use: [k_neighbors_classifier@1]}]}
-    require: [{step: normalization}]
+  neighbors-need-scaling:
+    if: {classification: k_neighbors_classifier}
+    require: {normalization: any}
 ~~~
 
-Constraints that only told classification from regression are no longer needed. Conditions on
+One specification can still serve several tasks: put their steps in a `choice`, and those that do
+not suit the task are left out, without constraints to tell them apart. Conditions on
 data use [measured facts](specification.md#constraints), and anything else can be written as a
 `semantic` condition. `technical_details` has no equivalent.
 

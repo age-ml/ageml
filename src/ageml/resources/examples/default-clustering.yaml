@@ -1,7 +1,6 @@
 # The default clustering profile: every clusterer that can assign new rows, always after scaling.
 # Copy it and declare your columns; everything else is ready. Without a target, a score only says how
 # compact and separate the groups are, not whether they mean anything.
-# Delete the route of a column kind your data does not have.
 version: 1
 task: clustering
 columns:
@@ -33,53 +32,32 @@ execution:
 generation: {source: template} # or llm, with `llm: {model: ...}`
 
 pipeline:
-  - id: preprocessing
-    routes:
-      - id: numeric
-        columns: numeric
-        steps:
-          - id: numeric_imputer
-            candidates:
-              - use: simple_imputer@1
-                parameters:
-                  strategy: [median, mean]
-                  add_indicator: [false, true]
-              - use: iterative_imputer@1
-          - id: scaler
-            candidates:
-              - use: standard_scaler@1
-              - use: min_max_scaler@1
-              - use: robust_scaler@1
-      - id: categorical
-        columns: categorical
-        steps:
-          - id: categorical_imputer
-            candidates:
-              - use: categorical_imputer@1
-                parameters:
-                  strategy: [most_frequent, constant]
-          - id: encoder
-            candidates:
-              - use: one_hot_encoder@1
-                parameters:
-                  min_frequency: [null, 5]
-  - id: model
+  - parallel:
+      numeric: [numeric-imputation, scaling]
+      categorical: [categorical-imputation, encoding]
+  - clustering
+steps:
+  numeric-imputation:
     candidates:
-      - use: k_means@1
-        parameters:
-          n_clusters: {low: 2, high: 10}
-          n_init: [10]
-      - use: mini_batch_k_means@1
-        parameters:
-          n_clusters: {low: 2, high: 10}
-      - use: bisecting_k_means@1
-        parameters:
-          n_clusters: {low: 2, high: 10}
-      - use: birch@1
-        parameters:
-          n_clusters: {low: 2, high: 10}
-          threshold: {low: 0.05, high: 0.25} # coarser ones make unstable clusters
-      - use: gaussian_mixture@1
-        parameters:
-          n_components: {low: 2, high: 10}
-          covariance_type: [full, tied, diag, spherical]
+      simple_imputer@1: {strategy: [median, mean], add_indicator: [false, true]}
+      iterative_imputer@1: {}
+  scaling:
+    candidates:
+      standard_scaler@1: {}
+      min_max_scaler@1: {}
+      robust_scaler@1: {}
+  categorical-imputation:
+    candidates:
+      categorical_imputer@1: {strategy: [most_frequent, constant]}
+  encoding:
+    candidates:
+      one_hot_encoder@1: {min_frequency: [null, 5]}
+  clustering:
+    candidates:
+      k_means@1: {n_clusters: {low: 2, high: 10}, n_init: [10]}
+      mini_batch_k_means@1: {n_clusters: {low: 2, high: 10}}
+      bisecting_k_means@1: {n_clusters: {low: 2, high: 10}}
+      birch@1: {n_clusters: {low: 2, high: 10}, threshold: {low: 0.05, high: 0.25}}
+      gaussian_mixture@1:
+        n_components: {low: 2, high: 10}
+        covariance_type: [full, tied, diag, spherical]

@@ -1,7 +1,7 @@
 """Plan construction, parameter ownership and deterministic source templates."""
 
 import hashlib
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 
 from jinja2 import Environment, StrictUndefined
 
@@ -21,41 +21,41 @@ from ageml.domain import (
     digest,
 )
 from ageml.resources import FILE_PIPELINE_TEMPLATE
-from ageml.specification import Specification, Step
+from ageml.specification import Node, Specification, structure
 
 TEMPLATE_ID = "pipeline@1"
+ANONYMOUS = "columns"  # the step that splits the columns, unless its block has a name
 
 
 def build_plan(spec: Specification, selection: Mapping[str, str | None]) -> PipelinePlan:
     """Resolve one candidate (or None) per step id into a plan with owned, typed domains."""
     domains: list[ParameterDomain] = []
 
-    def node(step: Step) -> tuple[PlanNode, ...]:
-        chosen = selection[step.id]
-        if chosen is None:
-            return ()
-        (candidate,) = (item for item in step.candidates if item.use == chosen)
-        defaults = {n: Choices(values=(v,)) for n, v in component(chosen).defaults.items()}
-        for name, domain in {**defaults, **candidate.parameters}.items():
-            key = ParameterKey(node_id=step.id, candidate_id=chosen, name=name)
-            domains.append(ParameterDomain(key=key, domain=_native(key, domain)))
-        return (PlanNode(node_id=step.id, candidate_id=chosen),)
-
-    nodes: list[PlanNode] = []
-    for stage in spec.pipeline:
-        if not stage.routes:
-            nodes.extend(node(stage))
-        elif selection.get(stage.id, COLUMN_TRANSFORMER) is not None:
+    def resolve(node: Node) -> tuple[PlanNode, ...]:
+        if node.form == "parallel":
+            parts = [resolve(part) for part in node.parts]
+            if not any(parts):
+                return ()
             routes = tuple(
-                PlanRoute(
-                    route_id=route.id,
-                    columns=route.columns,
-                    nodes=tuple(n for step in route.steps for n in node(step)),
-                )
-                for route in stage.routes
+                PlanRoute(route_id=kind, columns=kind, nodes=nodes)
+                for kind, nodes in zip(node.kinds, parts, strict=True)
             )
-            nodes.append(PlanNode(node_id=stage.id, candidate_id=COLUMN_TRANSFORMER, routes=routes))
-    return PipelinePlan(task=spec.task, nodes=tuple(nodes), domains=tuple(domains))
+            name = node.name or ANONYMOUS
+            return (PlanNode(node_id=name, candidate_id=COLUMN_TRANSFORMER, routes=routes),)
+        if node.form != "step":
+            return tuple(found for part in node.parts for found in resolve(part))
+        name = str(node.name)
+        if (chosen := selection[name]) is None:
+            return ()
+        defaults = {n: Choices(values=(v,)) for n, v in component(chosen).defaults.items()}
+        declared = spec.steps[name].candidates[chosen]
+        for parameter, domain in {**defaults, **declared}.items():
+            key = ParameterKey(node_id=name, candidate_id=chosen, name=parameter)
+            domains.append(ParameterDomain(key=key, domain=_native(key, domain)))
+        return (PlanNode(node_id=name, candidate_id=chosen),)
+
+    nodes = resolve(structure(spec))
+    return PipelinePlan(task=spec.task, nodes=nodes, domains=tuple(domains))
 
 
 def _native(key: ParameterKey, domain: Domain) -> Domain:
@@ -72,7 +72,7 @@ def _native(key: ParameterKey, domain: Domain) -> Domain:
 def validate_plan(plan: PipelinePlan) -> None:
     """Reject ambiguous identities, misplaced estimators and domains without an owner."""
     identities = [node.node_id for node in plan.walk()]
-    identities += [route.route_id for node in plan.walk() for route in node.routes]
+    identities += [route.route_id for route in _routes(plan)]
     if duplicates := sorted({name for name in identities if identities.count(name) > 1}):
         raise ValueError(f"duplicate node ids: {', '.join(duplicates)}")
     last = plan.nodes[-1]
@@ -83,7 +83,7 @@ def validate_plan(plan: PipelinePlan) -> None:
     if estimates != plan.task:
         raise ValueError(f"{last.candidate_id} performs {estimates}, not {plan.task}")
     if any(component(n.candidate_id).resamples for r in _routes(plan) for n in r.nodes):
-        raise ValueError("resampling changes rows, so it belongs outside routes")
+        raise ValueError("resampling changes rows, so it belongs outside parallel parts")
     if any(node.routes and node.candidate_id != COLUMN_TRANSFORMER for node in plan.walk()):
         raise ValueError(f"only {COLUMN_TRANSFORMER} can route columns")
     owners = {(node.node_id, node.candidate_id) for node in plan.walk()}
@@ -109,8 +109,16 @@ def _routes(plan: PipelinePlan) -> list[PlanRoute]:
 
 def unhandled_missing(plan: PipelinePlan) -> str | None:
     """The node that missing numeric values would reach although it rejects them."""
-    routed = [n for r in plan.nodes[0].routes if r.columns == "numeric" for n in r.nodes]
-    for node in (*routed, *plan.nodes):
+
+    def numeric(nodes: tuple[PlanNode, ...]) -> Iterator[PlanNode]:
+        for node in nodes:
+            for route in node.routes:
+                if route.columns == "numeric":
+                    yield from numeric(route.nodes)
+            if not node.routes:
+                yield node
+
+    for node in numeric(plan.nodes):
         handling = component(node.candidate_id).missing
         if handling == "rejects":
             return node.node_id

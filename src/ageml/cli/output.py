@@ -19,6 +19,8 @@ def plans(report: "PlanningReport", llm: "LLM | None") -> int:
             print(f"{llm.model} prefers {wanted} ({item.confidence:g}): {item.reason}")
         if advice.failure is not None:
             print(f"no preferences ({advice.failure.kind}): {advice.failure.message}")
+    for reason in report.ignored:
+        print(f"ignored {reason}")
     if report.conflicting_rules:
         print(f"conflicting rules: {', '.join(report.conflicting_rules)}")
     return 0 if report.plans else 1
@@ -52,6 +54,8 @@ def repeats(result: "RepeatReport") -> int:
 def run(result: "RunReport") -> int:
     print(f"run: {result.directory}")
     print(f"state: {result.state} ({result.reason})")
+    for reason in result.planning.ignored if result.planning else ():
+        print(f"ignored {reason}")
     for status in ("complete", "failed", "incomplete"):
         count = sum(c.status == status for c in result.configurations)
         print(f"{status} configurations: {count}")

@@ -23,7 +23,7 @@ def table(task: Task | None = None) -> Iterator[str]:
     items = [
         item
         for name, item in COMPONENTS.items()
-        # Declaring routes is what adds the column transformer.
+        # A parallel block is what adds the column transformer.
         if name != COLUMN_TRANSFORMER
         and (task is None or {item.estimates, item.task} <= {None, task})
     ]

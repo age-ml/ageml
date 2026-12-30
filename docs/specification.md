@@ -15,8 +15,10 @@ packaged examples in `src/ageml/resources/examples` are validated by the test su
 | `execution` | `workers`, `threads`, `max_fit_time`, `max_attempts` |
 | `seeds` | `planning` selects which plans are proposed, and in which order; `estimator` lists the seeds every configuration is evaluated under; `repeats` repeats [everything](#repeating-an-experiment) |
 | `search`, `generation`, `llm` | [How values are chosen](#search) and [who writes the source](#language-models) |
+| `pipeline` | [How steps combine](#pipeline); the last one selects the model |
+| `steps` | Activities by name, each with its candidates |
+| `blocks` | Optional; combinations of steps that have a name of their own |
 | `constraints` | Rules every plan must satisfy, or should if `soft` |
-| `pipeline` | Ordered stages; the last one selects the estimator |
 
 ## Settings
 
@@ -53,13 +55,58 @@ the matching policy exists: they are never silently dropped.
 
 ## Pipeline
 
-A stage has an `id`, may be `optional`, and lists `candidates`. The first stage may instead
-list `routes`, each sending one column kind through its own `steps`. Ids are unique across
-the document because they own parameters: `imputer` and `classifier` can both declare
-`max_iter`, and one candidate can occur in several stages.
+~~~yaml
+pipeline:
+  - parallel:
+      numeric: [imputation, scaling]
+      categorical: encoding
+  - choice: [classification, regression]
+steps:
+  imputation: {candidates: {simple_imputer: {strategy: [median, mean]}}}
+  scaling: {optional: true, candidates: {standard_scaler: , robust_scaler: }}
+  encoding: {candidates: {one_hot_encoder: }}
+  classification: {candidates: {random_forest_classifier: {n_estimators: [100, 300]}}}
+  regression: {candidates: {random_forest_regressor: , ridge: }}
+~~~
 
-A candidate names a registry entry in `use` and gives a domain to some of its
-`parameters`; undeclared parameters keep the library default.
+A **step** is an activity with a name; exactly one of its `candidates` is selected. `pipeline`
+combines steps, and each part of it is the name of a step or block, or one of these:
+
+| Form | Meaning |
+|---|---|
+| `[a, b]`, or `{sequence: [a, b]}` | `a`, then `b` |
+| `{parallel: {numeric: a, categorical: b}}` | `a` on the numeric columns and `b` on the categorical ones, side by side, with their results joined |
+| `{choice: [a, b]}` | Exactly one of `a` and `b` |
+
+Forms nest freely, with three limits: the pipeline ends with a model, only its first part can split
+the columns, and each name is used once. A kind of columns that no part takes is an error. To have
+the columns of one kind pass unchanged, give them an optional step.
+
+Steps are mandatory unless they say `optional: true`. So can a block: it is then kept or left out as
+a whole, which suits steps that only make sense together:
+
+~~~yaml
+pipeline: [preparation, classification]
+blocks:
+  preparation: {optional: true, sequence: [scaling, reduction]}
+~~~
+
+A block needs a name only if constraints refer to it, or if the name makes the pipeline clearer.
+Steps and blocks share one set of names. By convention, steps are named after activities, and blocks
+after larger ones or their parts: `impute-then-scale`, `scale-and-encode`,
+`classification-or-regression`.
+
+A **candidate** names an algorithm and lists values for some of its parameters; the others keep the
+library's defaults. Names are those of the library, in any spelling: `RandomForestClassifier`,
+`random_forest_classifier` and `random-forest-classifier` are the same. A parameter belongs to its
+step, so two steps can use the same candidate with different values.
+
+Lists mean order and mappings do not, except that the values of a parameter are alternatives.
+
+What suits neither the task nor the columns is left out: a candidate for another task, a step
+without candidates, a part for a kind of columns that the data lacks. Constraints that require it
+count as met. `ageml plan` and `ageml run` print what was ignored and why, and reports keep it in
+`planning.ignored`.
 
 The number after `@` is the version of AGE-ML's definition of the component, not of the library
 that implements it. Without it, a name means the latest version, in candidates and constraints
@@ -110,13 +157,13 @@ ageml candidates show pca                # the latest version; pca@1 for that on
 | `near_miss@1` | rejects | `version`, `n_neighbors` |
 
 Samplers balance the classes of the rows a model is fitted on, never of those it is scored on.
-They need `age-ml[imbalance]` and belong in a stage of their own, outside routes.
+They need `age-ml[imbalance]` and belong in a step of their own, outside `parallel`.
 
 | Classifier | Regressor | Missing values | Parameters |
 |---|---|---|---|
 | `logistic_regression@1` | | rejects | `alpha`, `max_iter` |
 | | `ridge@1` | rejects | `alpha` |
-| `gaussian_naive_bayes@1` | | rejects | `var_smoothing` |
+| `gaussian_nb@1` | | rejects | `var_smoothing` |
 | `ada_boost_classifier@1` | | rejects | `n_estimators`, `learning_rate` |
 | | `linear_regression@1` | rejects | none |
 | | `lasso@1` | rejects | `alpha`, `max_iter` |
@@ -157,26 +204,30 @@ and constraints. To start from one:
 python -c "from ageml.resources import DIR_EXAMPLES; print((DIR_EXAMPLES / 'default-classification.yaml').read_text())" > specification.yaml
 ~~~
 
-Then declare your columns, and delete the route of a column kind you do not have.
+Then declare your columns.
 
 ## Constraints
 
 ~~~yaml
 constraints:
-  - id: small-mlp-needs-scaling
-    when:
-      steps: [{step: model, use: [mlp_classifier@1]}]
-      data: {rows: {max: 1000}}
-    require: [{step: scaler}]
-  - id: prefer-minmax
+  small-networks-need-scaling:
+    if: {classification: mlp_classifier, data: {rows: {max: 1000}}}
+    require: {scaling: any}
+  only-trees-read-codes:
+    if: {encoding: ordinal_encoder}
+    require: {classification: [decision_tree_classifier, random_forest_classifier]}
+  prefer-minmax:
     soft: true
-    require: [{step: scaler, use: [min_max_scaler@1]}]
+    require: {scaling: min_max_scaler}
 ~~~
 
-An atom `{step, use}` holds when the step is present and, if `use` is given, selects one of
-those candidates. A rule applies when every condition in `when` holds; it then needs every
-`require` atom to hold and no `forbid` atom to. Forbidding one candidate therefore leaves
-its siblings available.
+`if`, `require` and `forbid` map the name of a step to one candidate, to a list of alternatives or
+to `any`. A step holds when it is in the plan and, unless it says `any`, selects one of those
+candidates. A block can only be `any`, and holds when at least one of its steps is in the plan. A
+rule applies when all of `if` holds; then all of `require` must hold and nothing in `forbid` may.
+Forbidding one candidate therefore leaves its siblings available.
+
+Inside `if`, `data` and `semantic` are conditions of another kind, so no step can have these names.
 
 `data` compares facts about the development rows (never the test rows) with inclusive
 bounds: `rows`, `numeric_features`, `categorical_features`, `columns_with_missing`,

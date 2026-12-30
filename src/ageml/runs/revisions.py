@@ -40,6 +40,7 @@ from ageml.planning import (
     PlanningReport,
     RuleOutcome,
     judge,
+    members,
     resolve,
     slots,
 )
@@ -57,7 +58,7 @@ from ageml.runs.session import UNTRUSTED
 from ageml.runs.store import AttemptReport, RunStore
 from ageml.runs.trials import Identities, trial_specs
 from ageml.search import Proposal
-from ageml.specification import Budget, Specification, plan_defects
+from ageml.specification import Budget, Specification, applicable, plan_defects
 
 
 class Rework(Record):
@@ -261,14 +262,16 @@ def _replan(report: RunReport, replaced: str, plan: PipelinePlan) -> PlanningRep
     validate_plan(plan)
     if planning.profile.numeric_with_missing and (node := unhandled_missing(plan)):
         raise ValueError(f"{node} cannot receive missing values; impute them before it")
+    spec, _ = applicable(spec)
     chosen: dict[str, str | None] = {slot.step_id: None for slot in slots(spec)}
     chosen |= {node.node_id: node.candidate_id for node in plan.walk()}
     outcomes = []
-    for rule in resolve(spec, planning.judgments).constraints:
-        outcome = judge(rule, chosen, planning.profile)
+    known = members(spec)
+    for name, rule in resolve(spec, planning.judgments).constraints.items():
+        outcome = judge(rule, chosen, planning.profile, known)
         if outcome != "satisfied" and not rule.soft:
-            raise ValueError(f"the revised plan violates {rule.id} ({outcome})")
-        outcomes.append(RuleOutcome(rule_id=rule.id, outcome=outcome))
+            raise ValueError(f"the revised plan violates {name} ({outcome})")
+        outcomes.append(RuleOutcome(rule_id=name, outcome=outcome))
     revised = PlannedPipeline(
         plan=plan,
         selection=tuple(Choice(step_id=s, candidate_id=c) for s, c in chosen.items()),

@@ -14,9 +14,9 @@ from ageml.llm import Ask
 from ageml.pipelines import build_plan, unhandled_missing, validate_plan
 from ageml.planning.judgments import Judgment, assess, resolve
 from ageml.planning.prioritization import Advice, Preference, advise
-from ageml.planning.rules import Outcome, admissible, data_holds, judge
+from ageml.planning.rules import Outcome, admissible, data_holds, judge, members
 from ageml.planning.solver import DeadlineError, Solver
-from ageml.specification import Specification
+from ageml.specification import Specification, applicable
 
 
 class Choice(Record):
@@ -43,6 +43,7 @@ class PlanningReport(Record):
     profile: DataProfile
     conflicting_rules: tuple[str, ...] = ()
     unresolved_rules: tuple[str, ...] = ()
+    ignored: tuple[str, ...] = ()  # what the data or the task made pointless, and why
     judgments: tuple[Judgment, ...] = ()
     advice: Advice | None = None
     shortlist: tuple[str, ...] = ()  # fingerprints of the plans that follow the advice
@@ -70,15 +71,16 @@ def profile(spec: Specification, development: pd.DataFrame) -> DataProfile:
 def propose(spec: Specification, development: pd.DataFrame, ask: Ask | None) -> PlanningReport:
     """Enumerate plans, after a model has judged conditions and, if wanted, given preferences."""
     facts = profile(spec, development)
+    spec, ignored = applicable(spec)
     if ask is None or spec.llm is None:
-        return enumerate_plans(spec, facts)
+        return enumerate_plans(spec, facts).model_copy(update={"ignored": ignored})
     judgments = assess(spec, facts, spec.llm, ask)
     advice = None
     if spec.search.prioritizer == "llm":
         advice = advise(spec, facts, spec.llm, ask)
     preferences = advice.answer.preferences if advice and advice.answer else ()
     report = enumerate_plans(resolve(spec, judgments), facts, preferences)
-    return report.model_copy(update={"judgments": judgments, "advice": advice})
+    return report.model_copy(update={"ignored": ignored, "judgments": judgments, "advice": advice})
 
 
 def enumerate_plans(
@@ -125,7 +127,11 @@ def enumerate_plans(
                 plans.append(_planned(spec, selection, facts))
     except DeadlineError:
         status = "truncated"
-    unresolved = (r.id for r in spec.constraints if r.when.semantic and data_holds(r, facts))
+    unresolved = (
+        name
+        for name, rule in spec.constraints.items()
+        if rule.when.semantic and data_holds(rule, facts)
+    )
     return PlanningReport(
         status=status,
         plans=tuple(plans),
@@ -145,13 +151,14 @@ def _planned(
     validate_plan(plan)
     if facts.numeric_with_missing and (node := unhandled_missing(plan)):
         raise RuntimeError(f"the solver sent missing values to {node}: {selection}")
+    known = members(spec)
     return PlannedPipeline(
         plan=plan,
         selection=tuple(
             Choice(step_id=step, candidate_id=chosen) for step, chosen in selection.items()
         ),
         outcomes=tuple(
-            RuleOutcome(rule_id=rule.id, outcome=judge(rule, selection, facts))
-            for rule in spec.constraints
+            RuleOutcome(rule_id=name, outcome=judge(rule, selection, facts, known))
+            for name, rule in spec.constraints.items()
         ),
     )

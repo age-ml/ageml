@@ -250,7 +250,7 @@ COMPONENTS = {
             missing="rejects",
         ),
         Component(
-            "gaussian_naive_bayes@1",
+            "gaussian_nb@1",
             "sklearn.naive_bayes.GaussianNB",
             {"var_smoothing": NonNegativeFloat},
             estimates="classification",
@@ -399,9 +399,20 @@ def component(candidate_id: str) -> Component:
         raise ValueError(f"unknown candidate {candidate_id!r}") from None
 
 
+def folded(name: str) -> str:
+    """What spellings such as `KMeans`, `k_means` and `k-means` have in common."""
+    return name.replace("_", "").replace("-", "").lower()
+
+
 def latest(name: str) -> str:
-    """Complete a name that has no version with the latest one; leave any other as it is."""
-    found = [use for use in COMPONENTS if use.partition("@")[0] == name]
+    """The full name of a component in any spelling, by default with its latest version.
+
+    A name that matches nothing is returned as it is.
+    """
+    plain, _, version = name.partition("@")
+    found = [use for use in COMPONENTS if folded(use.partition("@")[0]) == folded(plain)]
+    if "@" in name:
+        return next((use for use in found if use.partition("@")[2] == version), name)
     return max(found, key=lambda use: int(use.partition("@")[2]), default=name)
 
 

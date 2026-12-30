@@ -10,10 +10,10 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ageml.components import COLUMN_TRANSFORMER
 from ageml.domain import DatasetSnapshot, PipelinePlan
 from ageml.planning import slots
 from ageml.runs import FILE_REPEATS, ConfigurationReport, Event, Request, RunReport, read_run
+from ageml.specification import applicable
 
 if TYPE_CHECKING:
     from mlflow import MlflowClient
@@ -219,14 +219,10 @@ def _summary(report: RunReport, names: Mapping[str, str]) -> str:
 
 def _components(report: RunReport, plan: PipelinePlan) -> dict[str, str]:
     """The component of every step, and `none` for the declared steps a plan leaves out."""
-    declared = (
-        {}
-        if report.specification is None
-        else dict.fromkeys(
-            (s.step_id for s in slots(report.specification) if COLUMN_TRANSFORMER not in s.options),
-            "none",
-        )
-    )
+    declared = {}
+    if report.specification is not None:
+        steps = slots(applicable(report.specification)[0])
+        declared = {slot.step_id: "none" for slot in steps}
     return declared | {n.node_id: n.candidate_id for n in plan.walk() if not n.routes}
 
 

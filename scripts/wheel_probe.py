@@ -29,10 +29,12 @@ def run_pipeline(extra: str) -> None:
     specs = {f.name: specification.load_specification(f) for f in examples.glob("*.yaml")}
     spec = specs["mixed-classification.yaml"]
     adaptive = spec.model_copy(update={"search": specification.SearchPolicy(strategy="tpe")})
-    smote = specification.Candidate(use="smote@1")
-    sampler = specification.Stage(id="sampler", candidates=(smote,))
+    sampler = specification.Step(candidates={"smote": {}})
     balanced = spec.model_copy(
-        update={"pipeline": (*spec.pipeline[:-1], sampler, spec.pipeline[-1])}
+        update={
+            "pipeline": (*spec.pipeline[:-1], "sampler", spec.pipeline[-1]),
+            "steps": {**spec.steps, "sampler": sampler},
+        }
     )
     tracking = importlib.import_module("ageml.tracking")
     uri = tracking.local_store(Path("tracked"))

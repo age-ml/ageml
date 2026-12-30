@@ -2,7 +2,7 @@
 
 from ageml.planning.judgments import resolve
 from ageml.planning.planner import Choice, PlannedPipeline, PlanningReport, RuleOutcome, propose
-from ageml.planning.rules import judge, slots
+from ageml.planning.rules import judge, members, slots
 
 __all__ = [
     "Choice",
@@ -10,6 +10,7 @@ __all__ = [
     "PlanningReport",
     "RuleOutcome",
     "judge",
+    "members",
     "propose",
     "resolve",
     "slots",

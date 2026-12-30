@@ -6,6 +6,7 @@ from ageml.components.registry import (
     COMPONENTS,
     canonical_value,
     component,
+    folded,
     latest,
     pipeline_path,
 )
@@ -16,6 +17,7 @@ __all__ = [
     "METRICS",
     "canonical_value",
     "component",
+    "folded",
     "latest",
     "pipeline_path",
     "require_metric",
