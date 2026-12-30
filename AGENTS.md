@@ -7,6 +7,8 @@ belong in the independent benchmarks repository.
 
 - src/ageml: public package, metadata-derived version and package logger.
 - src/ageml/__main__.py: main() for the console and module entry points.
+- src/ageml/*/: one package per concern, listed from the inside out in docs/architecture.md. A
+  package imports only those before it, and only what their __init__ exports.
 - src/ageml/resources: packaged assets exposed through DIR_* and FILE_* Path constants.
 - tests: offline behavioral, property and contract tests as features arrive.
 - scripts: contributor hooks and installed-wheel checks.

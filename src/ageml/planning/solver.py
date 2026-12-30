@@ -15,11 +15,11 @@ from ageml.specification import Atom, Rule, Specification
 IMPUTATION = "missing-values-need-imputation"  # a built-in rule, named in conflicts
 
 
-class _Deadline(Exception):
+class DeadlineError(Exception):
     pass
 
 
-class _Solver:
+class Solver:
     """Z3 translation of the rule semantics over one Boolean per step option."""
 
     def __init__(self, spec: Specification, facts: DataProfile, remaining: Callable[[], float]):
@@ -98,11 +98,11 @@ class _Solver:
     def satisfiable(self, *assumptions: Any) -> bool:
         remaining = self.remaining()
         if remaining <= 0:
-            raise _Deadline
+            raise DeadlineError
         self.solver.set("timeout", max(1, int(remaining * 1000)))
         answer = self.solver.check(*self.phase, *self.wanted, *assumptions)
         if answer == z3.unknown:
-            raise _Deadline
+            raise DeadlineError
         return bool(answer == z3.sat)
 
     def sample(self, rng: random.Random) -> dict[str, str | None] | None:

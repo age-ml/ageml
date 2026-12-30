@@ -17,7 +17,6 @@ def run_pipeline(extra: str) -> None:
     pandas = importlib.import_module("pandas")
     api = importlib.import_module("ageml.api")
     specification = importlib.import_module("ageml.specification")
-    settings = specification
     examples = importlib.import_module("ageml.resources").DIR_EXAMPLES
     frame = pandas.DataFrame(
         {
@@ -29,7 +28,7 @@ def run_pipeline(extra: str) -> None:
     )
     specs = {f.name: specification.load_specification(f) for f in examples.glob("*.yaml")}
     spec = specs["mixed-classification.yaml"]
-    adaptive = spec.model_copy(update={"search": settings.SearchPolicy(strategy="tpe")})
+    adaptive = spec.model_copy(update={"search": specification.SearchPolicy(strategy="tpe")})
     smote = specification.Candidate(use="smote@1")
     sampler = specification.Stage(id="sampler", candidates=(smote,))
     balanced = spec.model_copy(

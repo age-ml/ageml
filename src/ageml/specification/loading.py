@@ -12,8 +12,8 @@ from ruamel.yaml import YAML
 from ruamel.yaml.constructor import DuplicateKeyError
 from ruamel.yaml.error import MarkedYAMLError, YAMLError
 
-from ageml.specification.defects import Issue, SpecificationError, _defects
-from ageml.specification.records import Specification, _tuples
+from ageml.specification.defects import Issue, SpecificationError, defects
+from ageml.specification.records import Specification, as_tuples
 
 
 def load_specification(
@@ -33,13 +33,13 @@ def load_specification(
     except YAMLError as error:
         raise SpecificationError([Issue(path="document", message=str(error))]) from None
     try:
-        spec = Specification.model_validate(_overridden(_tuples(document), overrides))
+        spec = Specification.model_validate(_overridden(as_tuples(document), overrides))
     except ValidationError as error:
         issues = [
             Issue(path=_path(detail["loc"]), message=detail["msg"]) for detail in error.errors()
         ]
         raise SpecificationError(issues) from None
-    if issues := list(_defects(spec)):
+    if issues := list(defects(spec)):
         raise SpecificationError(issues)
     return spec
 

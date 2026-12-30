@@ -45,7 +45,14 @@ from ageml.planning import (
 )
 from ageml.runs.edits import Edit, current_revision, known_plans
 from ageml.runs.lifecycle import commit, environment, retained_data
-from ageml.runs.reports import Request, RunReport, TrialReport, fold_status, read_run
+from ageml.runs.reports import (
+    ConfigurationReport,
+    Request,
+    RunReport,
+    TrialReport,
+    fold_status,
+    read_run,
+)
 from ageml.runs.session import UNTRUSTED
 from ageml.runs.store import AttemptReport, RunStore
 from ageml.runs.trials import Identities, trial_specs
@@ -163,26 +170,10 @@ def draft(
     identities = Identities.of(request, report.dataset, report.partition, environment)
     admissions = []
     for found in report.configurations:
-        name = found.configuration.plan
-        if name == dropped:
+        if (name := found.configuration.plan) == dropped:
             continue
         accepted = generations[name].accepted if name in generations else None
-        source = accepted.source if accepted else found.source
-        current = GeneratedRevision(
-            revision=accepted.revision if accepted else found.revision,
-            source=source,
-            verification=verify(source, found.plan),
-        )
-        _require_admitted(current)
-        configuration = Configuration(
-            plan=name,
-            revision=current.revision.fingerprint,
-            verification=current.verification.fingerprint,
-            bindings=found.configuration.bindings,
-        )
-        trials = trial_specs(configuration, found.plan, identities, request.seeds)
-        attempts, work = _retain(report, configuration, trials, found.trials, request, target)
-        admissions.append(Admission(configuration, trials, found.plan, current, attempts, work))
+        admissions.append(_admission(report, found, accepted, request, identities, target))
     return Draft(
         lineage=lineage,
         request=request,
@@ -192,6 +183,33 @@ def draft(
         proposals=tuple(p for p in report.proposals if p.plan.fingerprint != dropped),
         admissions=tuple(admissions),
     )
+
+
+def _admission(
+    report: RunReport,
+    found: ConfigurationReport,
+    accepted: GeneratedRevision | None,
+    request: Request,
+    identities: Identities,
+    target: Reference,
+) -> Admission:
+    """A configuration under the current source of its plan, which is verified again."""
+    source = accepted.source if accepted else found.source
+    current = GeneratedRevision(
+        revision=accepted.revision if accepted else found.revision,
+        source=source,
+        verification=verify(source, found.plan),
+    )
+    _require_admitted(current)
+    configuration = Configuration(
+        plan=found.configuration.plan,
+        revision=current.revision.fingerprint,
+        verification=current.verification.fingerprint,
+        bindings=found.configuration.bindings,
+    )
+    trials = trial_specs(configuration, found.plan, identities, request.seeds)
+    attempts, work = _retain(report, configuration, trials, found.trials, request, target)
+    return Admission(configuration, trials, found.plan, current, attempts, work)
 
 
 def _edited(report: RunReport, edit: Edit) -> tuple[PlanningReport | None, Generation | None]:

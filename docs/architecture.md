@@ -21,21 +21,25 @@ dependent work. Independent testing follows a frozen winner and exact refitted m
 
 ## Boundaries
 
-| Boundary | Owns |
+| Package | Owns |
 |---|---|
-| domain | Immutable records, identities and outcomes |
-| specification | Strict loading, domains, references, roles and rule semantics |
-| planning | Bounded candidate production and independent validation |
-| compilation | Registry, templates, source revisions and source verification |
-| evaluation | Partitions, metrics, aggregation, selection and finalization |
-| runtime | Budgets, trial lifecycle, search coordination and resume |
-| adapters | Persistence, workers, providers, tracking and schedulers |
-| api / cli | User operations through the same application services |
+| `domain`, `defaults`, `resources` | Immutable records and identities; default values; packaged files |
+| `factory`, `estimators` | What pipeline source imports from AGE-ML, so their names stay fixed |
+| `components` | Versioned components, their typed parameters, and metrics |
+| `llm` | Requests, prompts, providers and the broker |
+| `specification` | Records, settings, strict loading and located defects |
+| `pipelines` | Plans as code: compilation, verification and generation by a model |
+| `planning` | Rule semantics, judged conditions, preferences, the solver and the planner |
+| `search` | Which plan and values to try next |
+| `evaluation` | Partitions, trusted scoring and aggregation |
+| `execution` | Jobs, the worker, and local or container backends |
+| `runs` | The store, coordinator, finalization, reports, repeats and revisions |
+| `tracking`, `api`, `cli` | The MLflow view, user operations and the command line |
 
-Create these modules as their first behavior arrives. Current modules:
-defaults, settings, domain, factory (the data-free source contract), registry, specification, rules, planning,
-compilation, verification, llm, generation, judgments, prioritization, search, evaluation, worker, backends, store, runtime, revisions, finalization, reports, api and tracking.
-`import ageml` stays free of scientific dependencies; users import `ageml.api`.
+Each may import only those above it, and enters another package through what its `__init__`
+exports; `tests/test_architecture.py` checks both. Inside `runs`, `session` holds what one
+execution works with, `lifecycle` creates and continues runs, and the coordinator and finalizer do
+the work. `import ageml` stays free of scientific dependencies; users import `ageml.api`.
 
 Each run owns one directory: `state.sqlite` holds the authoritative records and
 `artifacts/` the content-addressed files they reference, staged before the commit.
@@ -49,7 +53,7 @@ it, and it keeps no state of its own: tags on the MLflow side say what was alrea
 
 ## Source verification
 
-`verification` reads factory source without executing it, walking the returned expression
+`pipelines.verification` reads factory source without executing it, walking the returned expression
 beside its plan. It reports syntax, signature, imports, structure and bindings as pass, fail
 or unknown, and all five must pass before a configuration is admitted. Only literal
 compositions of registry components are readable; anything else is unknown. The source is
@@ -61,7 +65,7 @@ This is an admission check, not a sandbox: `LocalBackend` runs reviewed template
 Source written by a model is the template with its step expressions replaced, so a model can
 vary neither the structure nor the surrounding code.
 
-`settings` gives each setting one path, from which its option and environment variable follow.
+`cli.settings` gives each setting one path, from which its option and environment variable follow.
 Only the command line reads the environment; `load_specification` receives the result as
 overrides, so a run records the effective values and does not depend on where they came from.
 
@@ -83,11 +87,12 @@ the labels they are scored against.
 
 ## Language models
 
-`llm.providers` reaches any provider through LangChain; the `Broker` admits requests to one endpoint and
-retries lost, late or malformed answers. An abandoned request keeps its slot until its
-connection ends. Every attempt is stored as an exchange with its settings, prompt identity,
-text and outcome. `generation` and `judgments` build requests and interpret answers; neither
-decides anything alone. The verifier admits source, and the planner applies judgments.
+`llm.providers` reaches any provider through LangChain; the `Broker` admits requests to one
+endpoint and retries lost, late or malformed answers. An abandoned request keeps its slot until
+its connection ends. Every attempt is stored as an exchange with its settings, prompt identity,
+text and outcome. `pipelines.generation` and `planning.judgments` build requests and interpret
+answers; neither decides anything alone. The verifier admits source, and the planner applies
+judgments.
 
 How generation ended is committed once per plan, so a resumed run neither asks again nor
 switches source. Rejected revisions are kept, each naming the revision it repairs and the
@@ -103,11 +108,11 @@ Optuna version that made it, before its configuration is admitted. The coordinat
 configuration's outcome once: its aggregate when every seed and fold is in, or none when it can
 no longer have one. Failure is feedback and never a request for new source.
 
-`prioritization` asks a model which options to try first. `planning` adds them to the solver as
-assumptions while it samples the shortlist, then drops them, so a preference has no way to admit or
-exclude a plan. `Search` turns the shortlist into a schedule: a turn is exploration or not by its
-position alone, so the schedule needs no state either. Adaptive turns rank plans by the scores of
-closed batches, which the record also holds.
+`planning.prioritization` asks a model which options to try first. The planner adds them to the
+solver as assumptions while it samples the shortlist, then drops them, so a preference has no way
+to admit or exclude a plan. `Search` turns the shortlist into a schedule: a turn is exploration or
+not by its position alone, so the schedule needs no state either. Adaptive turns rank plans by the
+scores of closed batches, which the record also holds.
 
 Search is per plan, and plans share the budget by turns. There is no asynchronous mode and no
 pruning, as no component exposes intermediate results yet.
@@ -120,7 +125,7 @@ the first exposure of test features. Models are deserialized only inside workers
 
 ## Revisions
 
-`revisions.draft` works out a derived run from a report alone, which is also what a preview
+`runs.revisions.draft` works out a derived run from a report alone, which is also what a preview
 shows. An attempt is kept when its trial's identity is unchanged apart from the metric, and
 when its retained predictions reproduce its recorded score; they are then scored again under
 the current metric. Kept attempts name the run that executed them. Everything else is simply

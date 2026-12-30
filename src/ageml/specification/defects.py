@@ -22,6 +22,9 @@ if TYPE_CHECKING:
     import pandas as pd
 
 
+type Place = Literal["route", "stage", "last"]  # where a step stands
+
+
 class Issue(Record):
     path: str
     message: str
@@ -35,30 +38,38 @@ class SpecificationError(ValueError):
         super().__init__("\n".join(f"{issue.path}: {issue.message}" for issue in issues))
 
 
-def _defects(spec: Specification) -> Iterator[Issue]:
+def defects(spec: Specification) -> Iterator[Issue]:
     yield from _target_defects(spec.task, spec.columns)
     yield from _column_defects(spec.columns)
     if spec.generation.source == "llm" and spec.llm is None:
         yield Issue(path="llm", message="generation by an LLM needs llm.model")
     if spec.search.prioritizer == "llm" and spec.llm is None:
         yield Issue(path="llm", message="prioritization by an LLM needs llm.model")
+    yield from _metric_defects(spec)
+    yield from _pipeline_defects(spec)
+    yield from _rule_defects(spec)
+
+
+def _metric_defects(spec: Specification) -> Iterator[Issue]:
     metric = METRICS.get(spec.evaluation.metric)
     if metric is None:
         yield Issue(path="evaluation.metric", message=f"unknown metric; use one of {[*METRICS]}")
-    elif metric.task != spec.task:
+        return
+    if metric.task != spec.task:
         message = f"{spec.evaluation.metric} does not measure {spec.task}"
         yield Issue(path="evaluation.metric", message=message)
+    last_path = f"pipeline.{len(spec.pipeline) - 1}.candidates"
+    for index, candidate in enumerate(spec.pipeline[-1].candidates):
+        if candidate.use not in COMPONENTS:
+            continue  # reported with the pipeline
+        try:
+            supports(candidate.use, spec.evaluation.metric)
+        except ValueError as error:
+            yield Issue(path=f"{last_path}.{index}.use", message=str(error))
 
-    if metric is not None:
-        last_path = f"pipeline.{len(spec.pipeline) - 1}.candidates"
-        for index, candidate in enumerate(spec.pipeline[-1].candidates):
-            if candidate.use not in COMPONENTS:
-                continue  # reported below
-            try:
-                supports(candidate.use, spec.evaluation.metric)
-            except ValueError as error:
-                yield Issue(path=f"{last_path}.{index}.use", message=str(error))
 
+def _pipeline_defects(spec: Specification) -> Iterator[Issue]:
+    """Follow the kinds of columns that reach each stage."""
     kinds: set[ColumnKind] = set()
     if spec.columns.numeric:
         kinds.add("numeric")
@@ -69,9 +80,8 @@ def _defects(spec: Specification) -> Iterator[Issue]:
     for index, stage in enumerate(spec.pipeline):
         path = f"pipeline.{index}"
         if not stage.routes:
-            kinds = yield from _step_defects(
-                stage, path, seen, kinds, spec.task, "last" if index == last else "stage"
-            )
+            place: Place = "last" if index == last else "stage"
+            kinds = yield from _step_defects(stage, path, seen, kinds, spec.task, place)
             continue
         yield from _identity_defects(stage.id, path, seen)
         if stage.candidates:
@@ -80,22 +90,26 @@ def _defects(spec: Specification) -> Iterator[Issue]:
             yield Issue(path=f"{path}.routes", message="only the first stage can route columns")
         if index == last:
             yield Issue(path=f"{path}.routes", message="the last stage must be an estimator")
-        routed = [route.columns for route in stage.routes]
-        if len(set(routed)) < len(routed) or set(routed) != kinds:
-            message = f"routes must cover each declared column kind once: {sorted(kinds)}"
-            yield Issue(path=f"{path}.routes", message=message)
-        produced: set[ColumnKind] = set()
-        for r, route in enumerate(stage.routes):
-            yield from _identity_defects(route.id, f"{path}.routes.{r}", seen)
-            route_kinds: set[ColumnKind] = {route.columns}
-            for s, step in enumerate(route.steps):
-                where = f"{path}.routes.{r}.steps.{s}"
-                route_kinds = yield from _step_defects(
-                    step, where, seen, route_kinds, spec.task, "route"
-                )
-            produced |= route_kinds
-        kinds = produced | (kinds if stage.optional else set())
-    yield from _rule_defects(spec)
+        kinds = yield from _route_defects(stage, path, seen, kinds, spec.task)
+
+
+def _route_defects(
+    stage: Stage, path: str, seen: set[str], kinds: set[ColumnKind], task: Task
+) -> Generator[Issue, None, set[ColumnKind]]:
+    """Yield defects and return the column kinds that can leave the routing stage."""
+    routed = [route.columns for route in stage.routes]
+    if len(set(routed)) < len(routed) or set(routed) != kinds:
+        message = f"routes must cover each declared column kind once: {sorted(kinds)}"
+        yield Issue(path=f"{path}.routes", message=message)
+    produced = set(kinds) if stage.optional else set[ColumnKind]()
+    for r, route in enumerate(stage.routes):
+        yield from _identity_defects(route.id, f"{path}.routes.{r}", seen)
+        inside: set[ColumnKind] = {route.columns}
+        for s, step in enumerate(route.steps):
+            where = f"{path}.routes.{r}.steps.{s}"
+            inside = yield from _step_defects(step, where, seen, inside, task, "route")
+        produced |= inside
+    return produced
 
 
 def plan_defects(spec: Specification, plan: PipelinePlan) -> Iterator[Issue]:
@@ -123,7 +137,7 @@ def plan_defects(spec: Specification, plan: PipelinePlan) -> Iterator[Issue]:
         return Stage(id=node.node_id, routes=routes)
 
     alone = {"pipeline": tuple(stage(node) for node in plan.nodes), "constraints": ()}
-    yield from _defects(spec.model_copy(update=alone))
+    yield from defects(spec.model_copy(update=alone))
 
 
 def _rule_defects(spec: Specification) -> Iterator[Issue]:
@@ -189,7 +203,7 @@ def _step_defects(
     seen: set[str],
     kinds: set[ColumnKind],
     task: Task,
-    place: Literal["route", "stage", "last"],
+    place: Place,
 ) -> Generator[Issue, None, set[ColumnKind]]:
     """Yield defects and return the column kinds that can leave the step."""
     estimates = task if place == "last" else None

@@ -42,9 +42,9 @@ report = api.run(data, spec, runs_dir=Path("runs"))
 Operations that execute work share these options:
 
 - `backend`: `LocalBackend(threads)` by default, or `ContainerBackend(image, threads)`, both
-  from `ageml.backends`. Source no one reviewed runs only in a container.
+  from `ageml.execution`. Source no one reviewed runs only in a container.
 - `broker`: an `ageml.llm.Broker`, to share one request limit between runs.
-- `observer`: a function called with an `ageml.runtime.Event` after something was committed. Its
+- `observer`: a function called with an `ageml.runs.Event` after something was committed. Its
   failures are logged and change nothing.
 - `cancel`: a `threading.Event`; setting it stops the run, which can then be resumed.
 - `finalize=False`: leave the test partition untouched.

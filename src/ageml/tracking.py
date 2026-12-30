@@ -11,9 +11,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ageml.components import COLUMN_TRANSFORMER
-from ageml.domain import PipelinePlan
+from ageml.domain import DatasetSnapshot, PipelinePlan
 from ageml.planning import slots
-from ageml.runs import FILE_REPEATS, ConfigurationReport, Event, RunReport, read_run
+from ageml.runs import FILE_REPEATS, ConfigurationReport, Event, Request, RunReport, read_run
 
 if TYPE_CHECKING:
     from mlflow import MlflowClient
@@ -70,27 +70,55 @@ def log_run(report: RunReport, *, uri: str, experiment: str | None = None) -> st
     client = require_mlflow()(tracking_uri=uri)
     spec = report.specification
     where = _experiment(client, uri, experiment or (spec and spec.name) or EXPERIMENT)
-    request, metric = report.request, report.request.evaluation.metric
+    names = {
+        item.configuration.fingerprint: _name(position, item)
+        for position, item in enumerate(report.configurations, start=1)
+    }
+    parent = _log_parent(client, where, report, names)
+    children = client.search_runs(
+        [where], f"tags.`mlflow.parentRunId` = '{parent}'", max_results=50_000
+    )
+    existing = {child.data.tags.get(CONFIGURATION_TAG): child.info.run_id for child in children}
+    for item in report.configurations:
+        fingerprint = item.configuration.fingerprint
+        child = existing.get(fingerprint) or _create_child(
+            client, where, parent, item, names[fingerprint]
+        )
+        _log_child(client, child, report, item)
+    # Last, so that a finished run has all its children.
+    status = RUN_STATUS.get(report.state, "FINISHED")
+    if status == "RUNNING":
+        client.update_run(parent, status)
+    else:
+        client.set_terminated(parent, status)
+    return parent
 
+
+def _log_parent(
+    client: "MlflowClient", where: str, report: RunReport, names: Mapping[str, str]
+) -> str:
     known = client.search_runs([where], f"tags.`{RUN_TAG}` = '{report.run_id}'")
     parent: str = (
         known[0].info.run_id
         if known
         else client.create_run(where, tags={RUN_TAG: report.run_id}).info.run_id
     )
-    if not known and spec is not None:
-        client.log_text(parent, spec.model_dump_json(indent=2), "specification.json")
-    names = {
-        item.configuration.fingerprint: _name(position, item)
-        for position, item in enumerate(report.configurations, start=1)
-    }
-    scores: dict[str, float] = {}
-    if report.best is not None and report.best.score is not None:
-        scores[f"validation_{metric}"] = report.best.score
-    final = report.final_evaluation
-    if final is not None and final.result is not None:
-        scores[f"{final.result.score_role}_{metric}"] = final.result.score
-    settings = {
+    if not known and report.specification is not None:
+        client.log_text(
+            parent, report.specification.model_dump_json(indent=2), "specification.json"
+        )
+    _log(client, parent, _settings(report.request, report.dataset), _scores(report))
+    tags = {NAME: _title(report), NOTE: _summary(report, names), "ageml.reason": report.reason}
+    if report.lineage is not None:
+        tags["ageml.revised_from"] = report.lineage.run_id
+    if (report.directory.parent / FILE_REPEATS).is_file():
+        tags["ageml.repeats"] = report.directory.parent.name
+    _tag(client, parent, tags)
+    return parent
+
+
+def _settings(request: Request, dataset: DatasetSnapshot) -> dict[str, object]:
+    settings: dict[str, object] = {
         "task": request.task,
         "search": request.search.strategy,
         "turns": request.search.turns,
@@ -100,49 +128,47 @@ def log_run(report: RunReport, *, uri: str, experiment: str | None = None) -> st
         "folds": request.evaluation.folds,
         "split_seed": request.evaluation.split_seed,
         "estimator_seeds": request.seeds.estimator,
-        "dataset": report.dataset.content_digest,
+        "dataset": dataset.content_digest,
     }
-    if request.llm is not None:
-        settings["llm"] = request.llm.model
-    _log(client, parent, settings, scores)
-    tags = {NAME: _title(report), NOTE: _summary(report, names), "ageml.reason": report.reason}
-    if report.lineage is not None:
-        tags["ageml.revised_from"] = report.lineage.run_id
-    if (report.directory.parent / FILE_REPEATS).is_file():
-        tags["ageml.repeats"] = report.directory.parent.name
-    _tag(client, parent, tags)
+    return settings | ({} if request.llm is None else {"llm": request.llm.model})
 
-    children = client.search_runs(
-        [where], f"tags.`mlflow.parentRunId` = '{parent}'", max_results=50_000
-    )
-    existing = {child.data.tags.get(CONFIGURATION_TAG): child.info.run_id for child in children}
-    for item in report.configurations:
-        fingerprint = item.configuration.fingerprint
-        child = existing.get(fingerprint)
-        if child is None:
-            tags = {
-                "mlflow.parentRunId": parent,
-                CONFIGURATION_TAG: fingerprint,
-                "ageml.plan": item.configuration.plan,
-                "ageml.origin": item.revision.origin,
-                "ageml.model": item.plan.nodes[-1].candidate_id,
-                NOTE: outline(item.plan),
-            }
-            child = client.create_run(where, run_name=names[fingerprint], tags=tags).info.run_id
-            client.log_text(child, item.source, "pipeline.py")
-        values: dict[str, object] = dict(_components(report, item.plan))
-        values |= {f"{b.key.node_id}.{b.key.name}": b.value for b in item.configuration.bindings}
-        achieved = {} if item.score is None else {f"validation_{metric}": item.score}
-        _log(client, child, values, achieved)
-        won = report.best is not None and report.best.configuration == item.configuration
-        _tag(client, child, {"ageml.winner": "yes" if won else "no"})
-        client.set_terminated(child, STATUS[item.status])
-    status = RUN_STATUS.get(report.state, "FINISHED")
-    if status == "RUNNING":
-        client.update_run(parent, status)
-    else:
-        client.set_terminated(parent, status)
-    return parent
+
+def _scores(report: RunReport) -> dict[str, float]:
+    metric, scores = report.request.evaluation.metric, dict[str, float]()
+    if report.best is not None and report.best.score is not None:
+        scores[f"validation_{metric}"] = report.best.score
+    final = report.final_evaluation
+    if final is not None and final.result is not None:
+        scores[f"{final.result.score_role}_{metric}"] = final.result.score
+    return scores
+
+
+def _create_child(
+    client: "MlflowClient", where: str, parent: str, item: ConfigurationReport, name: str
+) -> str:
+    tags = {
+        "mlflow.parentRunId": parent,
+        CONFIGURATION_TAG: item.configuration.fingerprint,
+        "ageml.plan": item.configuration.plan,
+        "ageml.origin": item.revision.origin,
+        "ageml.model": item.plan.nodes[-1].candidate_id,
+        NOTE: outline(item.plan),
+    }
+    child: str = client.create_run(where, run_name=name, tags=tags).info.run_id
+    client.log_text(child, item.source, "pipeline.py")
+    return child
+
+
+def _log_child(
+    client: "MlflowClient", child: str, report: RunReport, item: ConfigurationReport
+) -> None:
+    values: dict[str, object] = dict(_components(report, item.plan))
+    values |= {f"{b.key.node_id}.{b.key.name}": b.value for b in item.configuration.bindings}
+    metric = report.request.evaluation.metric
+    _log(client, child, values, {} if item.score is None else {f"validation_{metric}": item.score})
+    won = report.best is not None and report.best.configuration == item.configuration
+    _tag(client, child, {"ageml.winner": "yes" if won else "no"})
+    client.set_terminated(child, STATUS[item.status])
 
 
 def outline(plan: PipelinePlan) -> str:

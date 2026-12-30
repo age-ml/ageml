@@ -15,7 +15,7 @@ from ageml.pipelines import build_plan, unhandled_missing, validate_plan
 from ageml.planning.judgments import Judgment, assess, resolve
 from ageml.planning.prioritization import Advice, Preference, advise
 from ageml.planning.rules import Outcome, admissible, data_holds, judge
-from ageml.planning.solver import _Deadline, _Solver
+from ageml.planning.solver import DeadlineError, Solver
 from ageml.specification import Specification
 
 
@@ -99,7 +99,7 @@ def enumerate_plans(
     plans: list[PlannedPipeline] = []
     conflicts: tuple[str, ...] = ()
     status: Literal["complete", "bounded", "truncated", "unsatisfiable"] = "complete"
-    solver = _Solver(spec, facts, lambda: deadline - clock())
+    solver = Solver(spec, facts, lambda: deadline - clock())
     shortlisted = 0
     try:
         if not solver.satisfiable():
@@ -123,7 +123,7 @@ def enumerate_plans(
                     status = "bounded"
                     break
                 plans.append(_planned(spec, selection, facts))
-    except _Deadline:
+    except DeadlineError:
         status = "truncated"
     unresolved = (r.id for r in spec.constraints if r.when.semantic and data_holds(r, facts))
     return PlanningReport(

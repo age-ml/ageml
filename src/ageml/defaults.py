@@ -47,7 +47,7 @@ REPAIRS = 2
 
 # llm (the model has no default)
 LLM_PROVIDER: Final = "ollama"
-LLM_BASE_URL = "http://localhost:11434"  # for ollama; gemini has a public address
+LLM_BASE_URL = "http://localhost:11434"  # for ollama; others have their own
 LLM_TEMPERATURE = 0.0
 LLM_MAX_OUTPUT_TOKENS = 8192
 LLM_TIMEOUT = 300.0

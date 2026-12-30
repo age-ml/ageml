@@ -36,7 +36,7 @@ def _domain_kind(raw: object) -> str:
 
 def _domain_input(raw: Any) -> Any:
     # JSON arrays reach this validator as lists, so both spellings become tuples here.
-    raw = _tuples(raw)
+    raw = as_tuples(raw)
     return {"values": raw} if isinstance(raw, tuple) else raw
 
 
@@ -165,9 +165,9 @@ class Specification(Record):
     constraints: tuple[Rule, ...] = ()
 
 
-def _tuples(node: Any) -> Any:
+def as_tuples(node: Any) -> Any:
     if isinstance(node, dict):
-        return {key: _tuples(value) for key, value in node.items()}
+        return {key: as_tuples(value) for key, value in node.items()}
     if isinstance(node, list):
-        return tuple(_tuples(value) for value in node)
+        return tuple(as_tuples(value) for value in node)
     return node
