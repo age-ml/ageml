@@ -61,7 +61,9 @@ each candidate lists values to try for its parameters.
 
 Names mean the latest version of a component; write `standard_scaler@1` to
 [pin one](docs/specification.md#pipeline). `ageml candidates list` shows what you can name, and
-`ageml candidates show random_forest_classifier` the parameters of one, with what they accept.
+`ageml candidates show random_forest_classifier` the parameters of one, with what they accept. You can
+also name [any other class](docs/specification.md#other-components) by its path, from scikit-learn, a
+library you allow or your own package.
 
 ~~~bash
 ageml validate specification.yaml

@@ -8,14 +8,9 @@ from typing import Any
 
 from pydantic import TypeAdapter
 
-from ageml.components.registry import (
-    COLUMN_TRANSFORMER,
-    COMPONENTS,
-    Component,
-    canonical_value,
-    latest,
-)
-from ageml.domain import Task
+from ageml.components.lookup import canonical_value, component, latest
+from ageml.components.registry import COLUMN_TRANSFORMER, COMPONENTS, Component
+from ageml.domain import Task, Value
 
 
 def table(task: Task | None = None) -> Iterator[str]:
@@ -40,11 +35,15 @@ def table(task: Task | None = None) -> Iterator[str]:
 def describe(name: str) -> Iterator[str]:
     """Everything a specification's author can know or choose about a candidate."""
     chosen = latest(name)
-    if chosen not in COMPONENTS or chosen == COLUMN_TRANSFORMER:
-        raise ValueError(f"unknown candidate {name!r}; see `ageml candidates list`")
-    item = COMPONENTS[chosen]
+    if chosen == COLUMN_TRANSFORMER:
+        raise ValueError(
+            f"unknown candidate {name!r}, which a parallel block adds by itself; "
+            "see `ageml candidates list`"
+        )
+    item = component(chosen)
     newest = latest(chosen.partition("@")[0])
-    yield f"{chosen} (latest{'' if chosen == newest else f' is {newest}'})"
+    of_catalog = f" (latest{'' if chosen == newest else f' is {newest}'})"
+    yield chosen + (of_catalog if chosen in COMPONENTS else "")
     yield f"  kind:            {_kind(item)}"
     yield f"  builds:          {item.path}"
     yield f"  task:            {_task(item)}"
@@ -69,7 +68,7 @@ def describe(name: str) -> Iterator[str]:
 
 def parameters(candidate_id: str) -> Iterator[tuple[str, str, str]]:
     """Each parameter that can be set, what it accepts and its default."""
-    item = COMPONENTS[candidate_id]
+    item = component(candidate_id)
     for name, kind in item.parameters.items():
         yield name, _accepted(kind), _default(item, name)
 
@@ -94,15 +93,19 @@ def _default(item: Component, name: str) -> str:
         built = getattr(import_module(item.module), item.name)
     except ModuleNotFoundError as error:
         return f"unknown until {error.name} is installed"
-    value = inspect.signature(built).parameters[name].default
+    signature = inspect.signature(built).parameters
+    value = signature[name].default if name in signature else built().get_params(deep=False)[name]
+    shown = json.dumps(value, default=repr)
     try:
         canonical_value(item.candidate_id, name, value)
     except ValueError:
-        return f"{json.dumps(value)}, only by leaving it out"
-    return json.dumps(value)
+        return f"{shown}, only by leaving it out"
+    return shown
 
 
 def _accepted(kind: Any) -> str:
+    if kind is Value:
+        return "any value"
     *others, last = _options(TypeAdapter(kind).json_schema())
     comma = "," if len(others) > 1 else ""
     return f"{', '.join(others)}{comma} or {last}" if others else last
@@ -119,7 +122,8 @@ def _options(schema: dict[str, Any]) -> list[str]:
     if "prefixItems" in schema:
         return [f"[{', '.join(' or '.join(_options(part)) for part in schema['prefixItems'])}]"]
     if schema["type"] == "array":
-        return [f"[{' or '.join(_options(schema['items']))}, ...]"]
+        items = schema["items"]
+        return ["[any value, ...]" if "$ref" in items else f"[{' or '.join(_options(items))}, ...]"]
     signs = {"minimum": ">=", "exclusiveMinimum": ">", "maximum": "<=", "exclusiveMaximum": "<"}
     bounds = [f"{sign} {schema[key]}" for key, sign in signs.items() if key in schema]
     return [" ".join([schema["type"], " and ".join(bounds)]).strip()]

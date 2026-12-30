@@ -13,7 +13,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from ageml.components import component
+from ageml.components import class_path
 from ageml.domain import Binding, Failure, Outcome, Success
 from ageml.execution.jobs import FILE_MODEL, FILE_OUTCOME, OUTCOME, Job
 from ageml.factory import BuildContext, Estimator
@@ -42,10 +42,11 @@ def observe(estimator: Any, bindings: tuple[Binding, ...]) -> tuple[Binding, ...
     visit(estimator)
     for binding in bindings:
         key = binding.key
-        declared = component(key.candidate_id)
+        # The coordinator decided what to trust; here the class is only compared.
+        module, _, name = class_path(key.candidate_id).rpartition(".")
         node: Any = nodes.get(key.node_id)
-        if type(node) is not getattr(import_module(declared.module), declared.name):
-            raise ValueError(f"{key.node_id} is {type(node).__name__}, not {declared.name}")
+        if type(node) is not getattr(import_module(module), name):
+            raise ValueError(f"{key.node_id} is {type(node).__name__}, not {name}")
         value = node.get_params(deep=False)[key.name]
         if repr(value) != repr(binding.value):
             raise ValueError(f"{key} is {value!r}, not {binding.value!r}")

@@ -273,6 +273,47 @@ Two rules follow from these capabilities and need no declaration:
   foreseen, so keep an imputer if new data may have them.
 - `svc@1` gives no probabilities, so it cannot be a candidate under `roc_auc` or `log_loss`.
 
+### Other components
+
+A candidate can also be the path of a class, with no change to AGE-ML. Any scikit-learn class that
+can process new rows works, and `ageml candidates show` describes it:
+
+~~~yaml
+steps:
+  shaping: {candidates: {sklearn.preprocessing.SplineTransformer: {n_knots: [5, 10]}}}
+  classification:
+    candidates:
+      sklearn.ensemble.ExtraTreesClassifier: {n_estimators: [100, 300]}
+      mypackage.models.Special: {strength: {low: 0.1, high: 10.0}}
+~~~
+
+The class itself tells its task, its parameters and what they accept, whether it handles missing
+values and gives probabilities, and its `random_state`, which AGE-ML sets, as it does `n_jobs`.
+
+Classes of **other libraries, or of your own package**, follow the interface of scikit-learn: they
+extend its `BaseEstimator`, can be built without arguments, and have `fit` with `predict` or
+`transform`. Building one runs its code, so you allow its library on your machine, with
+`--allow-libraries mypackage,xgboost`, `AGEML_ALLOW_LIBRARIES` or, in Python,
+`ageml.components.allow_libraries("mypackage")`. A specification cannot do that, and says which
+library it needs.
+
+What a class cannot reveal, it can declare. A class of another library can be extended for that:
+
+~~~python
+class Lengths(TransformerMixin, BaseEstimator):
+    __ageml__ = {"accepts": ["categorical"], "produces": "numeric", "missing": "removes"}
+~~~
+
+The other entries are `estimates` (the task of a model), `task` (the only one a transformer suits)
+and `probabilities`. `missing` is `removes`, `keeps` or `rejects`.
+
+- The package must be installed where AGE-ML is (`uv pip install -e .` for your own) and, with
+  `--image`, in the image too. Fits run in processes that see no other folder.
+- A run records the library's version or, for a package installed from its folder, a digest of its
+  code, and resumes only with the same one.
+- Classes that need another model as an argument, such as `StackingClassifier`, are refused.
+- `xgboost.XGBClassifier` takes only classes numbered from 0; extend it to translate others.
+
 ### Default specification
 
 Runs without `--spec` use the packaged `default.yaml`. For every task, it offers the imputers,

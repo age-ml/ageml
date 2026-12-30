@@ -11,7 +11,7 @@ from typing import Any
 from ageml.components import component
 from ageml.domain import CodeRevision, PipelinePlan, PlanNode, Record, digest
 from ageml.llm import LLM, Ask, LLMFailure, prompted
-from ageml.pipelines.compilation import fill
+from ageml.pipelines.compilation import fill, local_names
 from ageml.pipelines.verification import VerificationReport, verify
 from ageml.resources import FILE_GENERATION_PROMPT
 
@@ -101,9 +101,9 @@ def _reprinted(expression: str) -> str:
 
 def describe(plan: PipelinePlan) -> str:
     """What each step constructs. Parameter values and column names are left out on purpose."""
-    steps = {}
+    steps, names = {}, local_names(plan)
     for node in _steps(plan):
         declared = component(node.candidate_id)
         fixed = ", ".join(f"{name}={value!r}" for name, value in declared.fixed.items())
-        steps[node.node_id] = {"class": declared.name, "fixed arguments": fixed}
+        steps[node.node_id] = {"class": names[declared.path], "fixed arguments": fixed}
     return json.dumps(steps, indent=1)

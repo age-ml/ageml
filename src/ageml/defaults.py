@@ -57,6 +57,7 @@ LLM_MAX_INFLIGHT = 1
 
 # this machine; never part of a specification
 IMAGE = None  # run fits as local processes
+ALLOW_LIBRARIES = ()  # besides scikit-learn and imbalanced-learn, whose classes may be named
 HOME = "~/.ageml"  # holds runs/ and the local MLflow store: mlflow.db and mlruns/
 RUNS_DIR = None  # `runs` in HOME
 TRACK = None  # yes if MLflow is installed

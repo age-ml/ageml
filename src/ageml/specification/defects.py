@@ -5,7 +5,7 @@ from collections.abc import Generator, Iterator, Mapping
 from importlib.util import find_spec
 from typing import TYPE_CHECKING
 
-from ageml.components import COMPONENTS, METRICS, canonical_value, component, supports
+from ageml.components import METRICS, canonical_value, component, supports
 from ageml.domain import (
     Choices,
     ColumnKind,
@@ -182,8 +182,10 @@ def _name_defects(spec: Specification) -> Iterator[Issue]:
 
 
 def _candidate_defects(use: str, parameters: Mapping[str, Domain], path: str) -> Iterator[Issue]:
-    if use not in COMPONENTS:
-        yield Issue(path=path, message=f"unknown candidate {use!r}")
+    try:
+        component(use)
+    except ValueError as error:
+        yield Issue(path=path, message=str(error))
         return
     for name, domain in parameters.items():
         yield from _domain_defects(use, name, domain, f"{path}.{name}")
@@ -272,7 +274,7 @@ def plan_defects(spec: BoundSpecification, plan: PipelinePlan) -> Iterator[Issue
             issues += _candidate_defects(node.candidate_id, {}, node.node_id)
     for declared in plan.domains:
         key = declared.key
-        if key.candidate_id in COMPONENTS:
+        if not issues:  # otherwise a candidate is unknown
             issues += _domain_defects(key.candidate_id, key.name, declared.domain, str(key))
     if not issues:
         whole = Node("plan", "sequence", parts=_planned(plan.nodes))

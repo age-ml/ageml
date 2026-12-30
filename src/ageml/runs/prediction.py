@@ -15,7 +15,7 @@ from ageml.domain import (
     SelectionRecord,
 )
 from ageml.execution import Backend, Job, LocalBackend
-from ageml.runs.lifecycle import environment
+from ageml.runs.lifecycle import environment, recorded_libraries
 from ageml.runs.reports import FILE_REPEATS, Request
 from ageml.runs.session import features_of
 from ageml.runs.store import RunStore
@@ -80,7 +80,7 @@ def _probabilistic(store: RunStore) -> bool:
 
 def _require_environment(recorded: Environment, backend: Backend | None) -> None:
     """Models are pickles: they need the libraries, and the isolation, they were trained with."""
-    current = environment(recorded.threads, backend)
+    current = environment(recorded.threads, backend, recorded_libraries(recorded))
     if recorded.image != current.image:
         there = f"image {recorded.image}" if recorded.image else "no image"
         raise ValueError(f"the model was trained in {there}; predict with the same, see `--image`")

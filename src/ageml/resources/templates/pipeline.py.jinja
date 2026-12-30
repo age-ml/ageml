@@ -24,13 +24,14 @@ ColumnTransformer(
 {{ expressions[node.node_id] }}
 {%- else %}
 {%- set item = component(node.candidate_id) -%}
-{{ item.name }}({% for name, value in item.fixed.items() %}{{ name }}={{ repr(value) }}, {% endfor %}**context.arguments({{ repr(node.node_id) }}))
+{{ names[item.path] }}({% for name, value in item.fixed.items() %}{{ name }}={{ repr(value) }}, {% endfor %}**context.arguments({{ repr(node.node_id) }}))
 {%- endif %}
 {% endmacro %}
 """Pipeline factory rendered by AGE-ML."""
 
-{% for module, name in imports %}
-from {{ module }} import {{ name }}
+{% for module, class, name in imports %}
+from {{ module }} import {{ class }}{% if name != class %} as {{ name }}{% endif %}
+
 {% endfor %}
 from {{ pipeline_module }} import Pipeline
 

@@ -3,7 +3,7 @@
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from ageml.components.registry import component
+from ageml.components.lookup import component
 from ageml.domain import Task
 
 

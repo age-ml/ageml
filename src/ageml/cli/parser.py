@@ -33,7 +33,7 @@ def build_parser() -> argparse.ArgumentParser:
     listing = candidates.add_parser("list", help="list them all, or those that suit a task")
     listing.add_argument("--task", choices=get_args(Task.__value__))
     show = candidates.add_parser("show", help="describe one, with its parameters and defaults")
-    show.add_argument("name", help="such as pca, or pca@1 for one version")
+    show.add_argument("name", help="such as pca, pca@1 for one version, or sklearn.svm.NuSVC")
     validate.add_argument("specification", type=Path, help="YAML file")
     inspect.add_argument(
         "--save", type=Path, metavar="FILE", help="write the answers for --dataset; a new YAML file"
@@ -81,12 +81,14 @@ def build_parser() -> argparse.ArgumentParser:
     machine = {setting.path: setting for setting in LOCAL}
     for command in (run, settings):
         _add_settings(command, [*LOCAL, *SPECIFIED])
+    libraries = machine["allow_libraries"]
     for command in (validate, inspect, plan):
-        _add_settings(command, SPECIFIED)
+        _add_settings(command, [libraries, *SPECIFIED])
+    _add_settings(show, [libraries])
     tracking = [machine[name] for name in ("home", "mlflow_uri", "mlflow_experiment")]
     for command in (resume, finalize, revise):
-        _add_settings(command, [machine["image"], machine["track"], *tracking])
-    _add_settings(predict, [machine["image"]])
+        _add_settings(command, [machine["image"], libraries, machine["track"], *tracking])
+    _add_settings(predict, [machine["image"], libraries])
     _add_settings(track, tracking)
     return parser
 

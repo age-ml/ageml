@@ -26,6 +26,7 @@ class Machine(Record):
     """Settings of this machine, which no specification contains."""
 
     image: str | None = defaults.IMAGE
+    allow_libraries: tuple[str, ...] = defaults.ALLOW_LIBRARIES
     home: str = defaults.HOME
     runs_dir: str | None = defaults.RUNS_DIR
     track: bool | None = defaults.TRACK
@@ -51,7 +52,10 @@ class Setting(NamedTuple):
         if isinstance(raw, str):
             if raw.strip().lower() == "none" and _optional(self.type):
                 return None
-            if get_origin(self.type) is Annotated and get_origin(get_args(self.type)[0]) is tuple:
+            plain = get_args(self.type)[0] if get_origin(self.type) is Annotated else self.type
+            if get_origin(plain) is tuple and raw.strip().lower() == "none":
+                raw = ()
+            elif get_origin(plain) is tuple:
                 raw = tuple(part.strip() for part in raw.strip(" []").split(",") if part.strip())
         try:
             return TypeAdapter(self.type).validate_python(raw)
@@ -132,6 +136,8 @@ def read_env_file(file: Path) -> dict[str, str]:
 
 def shown(value: object) -> str:
     """The text that an option or variable would need to give this value."""
+    if value == ():
+        return "none"
     if isinstance(value, tuple):
         return ",".join(map(str, value))
     return "none" if value is None else str(value)

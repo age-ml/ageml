@@ -80,6 +80,7 @@ def verify(source: str, plan: PipelinePlan) -> VerificationReport:
 class _Checker:
     def __init__(self, plan: PipelinePlan) -> None:
         self.plan = plan
+        self.importable = IMPORTABLE | {component(node.candidate_id).path for node in plan.walk()}
         self.pipeline = pipeline_path(node.candidate_id for node in plan.walk())
         self.findings: dict[PropertyName, PropertyOutcome] = {}
         self.imported: dict[str, str] = {}
@@ -138,7 +139,7 @@ class _Checker:
             module = statement.module if isinstance(statement, ast.ImportFrom) else None
             path = f"{module}.{alias.name}" if module else alias.name
             relative = isinstance(statement, ast.ImportFrom) and statement.level > 0
-            if relative or module is None or path not in IMPORTABLE:
+            if relative or module is None or path not in self.importable:
                 detail = f"line {statement.lineno}: {path} is not an approved import"
                 self.record(_Finding("imports", "fail", detail))
                 continue

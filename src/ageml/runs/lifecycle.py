@@ -2,16 +2,22 @@
 
 import io
 import platform
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import replace
 from functools import partial
-from importlib.metadata import PackageNotFoundError, version
+from importlib.metadata import (
+    PackageNotFoundError,
+    distribution,
+    packages_distributions,
+    version,
+)
+from importlib.util import find_spec
 from pathlib import Path
 
 import pandas as pd
 
-from ageml.components import METRICS
+from ageml.components import METRICS, external_libraries
 from ageml.domain import (
     DataArtifact,
     DatasetSnapshot,
@@ -19,6 +25,7 @@ from ageml.domain import (
     Partition,
     Record,
     SelectionRecord,
+    digest,
 )
 from ageml.evaluation import partition, snapshot
 from ageml.execution import Backend, LocalBackend, write_frame
@@ -82,13 +89,19 @@ def create(
     split = partition(data, request.columns, request.task, request.evaluation)
     buffer = io.BytesIO()
     write_frame(data.reset_index(drop=True), buffer)
+    records = records or {}
+    plans = [proposal.plan for proposal in request.explicit]
+    candidates = {node.candidate_id for plan in plans for node in plan.walk()}
+    if isinstance(spec := records.get("specification"), BoundSpecification):
+        candidates |= {use for step in spec.steps.values() for use in step.candidates}
+    libraries = external_libraries(candidates)
     inputs = {
         "request": request,
         "dataset": snapshot(data, request.columns),
         "partition": split,
-        "environment": environment(request.execution.threads, backend),
+        "environment": environment(request.execution.threads, backend, libraries),
     }
-    return commit(runs_dir, buffer.getvalue(), {**inputs, **(records or {})})
+    return commit(runs_dir, buffer.getvalue(), {**inputs, **records})
 
 
 def commit(runs_dir: Path, data: bytes, records: Mapping[str, Record]) -> RunStore:
@@ -106,7 +119,7 @@ def proceed(directory: Path, controls: Controls) -> RunReport:
     if report.settled if controls.finalize else report.state == "complete":
         return report
     recorded = store.load("environment", Environment)
-    current = environment(recorded.threads, controls.backend)
+    current = environment(recorded.threads, controls.backend, recorded_libraries(recorded))
     if current != recorded:
         message = f"the environment changed since the run started: {recorded} is now {current}"
         raise ValueError(message)
@@ -170,12 +183,13 @@ def paired(llm: LLM | None, broker: Broker | None) -> Broker | None:
     return broker or Broker.open(llm)
 
 
-def environment(threads: int, backend: Backend | None) -> Environment:
+def environment(threads: int, backend: Backend | None, libraries: Iterable[str]) -> Environment:
+    """What can change a fit, with the versions of the `libraries` that components come from."""
     return Environment(
         python=platform.python_version(),
         platform=platform.platform(),
         threads=threads,
-        packages=tuple(_versions()),
+        packages=(*_versions(), *((name, _version(name)) for name in sorted(libraries))),
         image=backend.image if backend else None,
     )
 
@@ -184,6 +198,23 @@ def _versions() -> Iterator[tuple[str, str]]:
     for name in PACKAGES:
         with suppress(PackageNotFoundError):  # extras may be absent
             yield name, version(name)
+
+
+def recorded_libraries(recorded: Environment) -> set[str]:
+    return {name for name, _ in recorded.packages} - {*PACKAGES}
+
+
+def _version(library: str) -> str:
+    """The version of an importable package or, if it is used from its own folder, of its code."""
+    if (spec := find_spec(library)) is None:
+        return "missing"
+    places = [Path(p).resolve() for p in spec.submodule_search_locations or [str(spec.origin)]]
+    for name in packages_distributions().get(library, ()):
+        installed = distribution(name)
+        if places[0].is_relative_to(Path(str(installed.locate_file(""))).resolve()):
+            return installed.version
+    files = [f for p in places for f in (sorted(p.rglob("*.py")) if p.is_dir() else [p])]
+    return f"source {digest(b'\0'.join(file.read_bytes() for file in files))[:16]}"
 
 
 def retained_data(store: RunStore) -> pd.DataFrame:

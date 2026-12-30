@@ -24,6 +24,7 @@ from ageml.resources import FILE_PIPELINE_TEMPLATE
 from ageml.specification import BoundSpecification, Node, structure
 
 TEMPLATE_ID = "pipeline@1"
+TEMPLATE_NAMES = ("Pipeline", "BuildContext", "Estimator")
 ANONYMOUS = "columns"  # the step that splits the columns, unless its block has a name
 
 
@@ -166,15 +167,26 @@ def render(plan: PipelinePlan) -> tuple[str, CodeRevision]:
     return source, revision
 
 
+def local_names(plan: PipelinePlan) -> dict[str, str]:
+    """What the source calls each class, by path: two libraries can use one name."""
+    names: dict[str, str] = {}
+    for path in sorted({component(node.candidate_id).path for node in plan.walk()}):
+        name, taken = path.rpartition(".")[2], {*names.values(), *TEMPLATE_NAMES}
+        count = sum(other.rpartition(".")[2] == name for other in names)
+        names[path] = f"{name}{count + 1}" if name in taken else name
+    return names
+
+
 def fill(plan: PipelinePlan, expressions: Mapping[str, str] | None = None) -> str:
     """The factory template of a plan, with the given expression in place of each step's own."""
-    used = [component(node.candidate_id) for node in plan.walk()]
+    names = local_names(plan)
     pipeline = pipeline_path(node.candidate_id for node in plan.walk())
     template = Environment(
         undefined=StrictUndefined, trim_blocks=True, lstrip_blocks=True, keep_trailing_newline=True
     ).from_string(FILE_PIPELINE_TEMPLATE.read_text(encoding="utf-8"))
     return template.render(
-        imports=sorted({(item.module, item.name) for item in used}),
+        imports=sorted((*path.rpartition(".")[::2], name) for path, name in names.items()),
+        names=names,
         pipeline_module=pipeline.rpartition(".")[0],
         nodes=plan.nodes,
         expressions=expressions,

@@ -8,7 +8,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from ageml.components import require_metric
+from ageml.components import external_libraries, require_metric
 from ageml.domain import (
     CodeRevision,
     Configuration,
@@ -45,7 +45,7 @@ from ageml.planning import (
     slots,
 )
 from ageml.runs.edits import Edit, current_revision, known_plans
-from ageml.runs.lifecycle import commit, environment, retained_data
+from ageml.runs.lifecycle import commit, environment, recorded_libraries, retained_data
 from ageml.runs.reports import (
     ConfigurationReport,
     Request,
@@ -361,8 +361,11 @@ def open_draft(
         report = read_run(store.directory)
         request = report.request
         target = reference(retained_data(store), request.columns, request.task, report.partition)
-    current = environment(report.environment.threads, backend)
     changes = Edit.read(edit) if edit is not None else None
+    libraries = recorded_libraries(report.environment)
+    if changes is not None:
+        libraries |= external_libraries(node.candidate_id for node in changes.plan.walk())
+    current = environment(report.environment.threads, backend, libraries)
     drafted = draft(report, target, current, edit=changes, metric=metric)
     if not drafted.trusted and current.image is None:
         raise ValueError(UNTRUSTED)

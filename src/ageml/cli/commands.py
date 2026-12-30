@@ -132,6 +132,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         for name in unknown_variables(os.environ):
             print(f"warning: {name} is not a setting; see `ageml settings`", file=sys.stderr)
         given = resolve(vars(arguments), os.environ)
+        if "allow_libraries" in given:
+            from ageml.components import allow_libraries
+
+            allow_libraries(*given["allow_libraries"].value)
         return CONFIGURED[arguments.command](Invocation(arguments, given))
     except (OSError, ValueError) as error:
         print(error, file=sys.stderr)
@@ -145,9 +149,10 @@ def _schema(_: Namespace) -> int:
     return 0
 
 
-def _candidates(arguments: Namespace) -> int:
+def _candidates(invocation: Invocation) -> int:
     from ageml.components import catalog
 
+    arguments = invocation.arguments
     listed = arguments.action == "list"
     lines = catalog.table(arguments.task) if listed else catalog.describe(arguments.name)
     print("\n".join(lines))
@@ -307,8 +312,9 @@ def _holds_repeats(directory: Path) -> bool:
     return (directory / FILE_REPEATS).is_file()
 
 
-PLAIN: Mapping[str, Callable[[Namespace], int]] = {"schema": _schema, "candidates": _candidates}
+PLAIN: Mapping[str, Callable[[Namespace], int]] = {"schema": _schema}
 CONFIGURED: Mapping[str, Callable[[Invocation], int]] = {
+    "candidates": _candidates,
     "settings": _settings,
     "validate": _validate,
     "inspect": _inspect,
