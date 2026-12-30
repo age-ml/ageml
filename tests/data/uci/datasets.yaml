@@ -1,0 +1,237 @@
+# Established datasets of the UCI Machine Learning Repository, and what AGE-ML must infer from them.
+# The kinds follow the types that UCI documents for each variable:
+#   categorical, ignored: inferred as such; every other column is a number
+#   coded: categories that UCI writes as numbers; they look like quantities, so a user must say so
+#   padded: numbers that UCI writes as 00202; they look like codes, so a user must say so too
+#   task: inferred, or if `ask` is true, what the user answers when AGE-ML asks
+iris:
+  {uci: 53, doi: 10.24432/C56C76, creators: R. A. Fisher, target: class, task: classification}
+wine:
+  uci: 109
+  doi: 10.24432/C5PC7J
+  creators: Stefan Aeberhard, M. Forina
+  target: class
+  task: classification
+  ask: true
+adult:
+  uci: 2
+  doi: 10.24432/C5XW20
+  creators: Barry Becker, Ronny Kohavi
+  target: income
+  task: classification
+  categorical:
+    [workclass, education, marital_status, occupation, relationship, race, sex, native_country]
+abalone:
+  uci: 1
+  doi: 10.24432/C55C7W
+  creators: Warwick Nash, Tracy Sellers, Simon Talbot, Andrew Cawthorn, Wes Ford
+  target: rings
+  task: regression
+  ask: true
+  categorical: [sex]
+auto-mpg:
+  uci: 9
+  doi: 10.24432/C5859H
+  creators: R. Quinlan
+  target: mpg
+  task: regression
+  ignored: {car_name: mostly distinct text}
+  coded: [origin]
+car-evaluation:
+  uci: 19
+  doi: 10.24432/C5JP48
+  creators: Marko Bohanec
+  target: class
+  task: classification
+  categorical: [buying, maint, doors, persons, lug_boot, safety]
+wine-quality:
+  uci: 186
+  doi: 10.24432/C56S3T
+  creators: Paulo Cortez, A. Cerdeira, F. Almeida, T. Matos, J. Reis
+  target: quality
+  task: regression
+  ask: true
+mushroom:
+  uci: 73
+  doi: 10.24432/C5959T
+  creators: not stated
+  target: class
+  task: classification
+  categorical:
+    - cap_shape
+    - cap_surface
+    - cap_color
+    - bruises
+    - odor
+    - gill_attachment
+    - gill_spacing
+    - gill_size
+    - gill_color
+    - stalk_shape
+    - stalk_root
+    - stalk_surface_above_ring
+    - stalk_surface_below_ring
+    - stalk_color_above_ring
+    - stalk_color_below_ring
+    - veil_type
+    - veil_color
+    - ring_number
+    - ring_type
+    - spore_print_color
+    - population
+    - habitat
+bank-marketing:
+  uci: 222
+  doi: 10.24432/C5K306
+  creators: S. Moro, P. Rita, P. Cortez
+  target: y
+  task: classification
+  categorical: [job, marital, education, default, housing, loan, contact, month, poutcome]
+bike-sharing:
+  uci: 275
+  doi: 10.24432/C5W894
+  creators: Hadi Fanaee-T
+  target: cnt
+  task: regression
+  ignored: {instant: a row number, dteday: dates}
+  coded: [season, yr, mnth, holiday, weekday, workingday, weathersit]
+student-performance:
+  uci: 320
+  doi: 10.24432/C5TG7T
+  creators: Paulo Cortez
+  target: G3
+  task: regression
+  ask: true
+  categorical:
+    - school
+    - sex
+    - address
+    - famsize
+    - Pstatus
+    - Mjob
+    - Fjob
+    - reason
+    - guardian
+    - schoolsup
+    - famsup
+    - paid
+    - activities
+    - nursery
+    - higher
+    - internet
+    - romantic
+forest-fires:
+  uci: 162
+  doi: 10.24432/C5D88D
+  creators: Paulo Cortez, Aníbal Morais
+  target: area
+  task: regression
+  categorical: [month, day]
+heart-disease:
+  uci: 45
+  doi: 10.24432/C52P4X
+  creators: Andras Janosi, William Steinbrunn, Matthias Pfisterer, Robert Detrano
+  target: num
+  task: classification
+  ask: true
+  coded: [sex, cp, fbs, restecg, exang, slope, thal]
+credit-approval:
+  uci: 27
+  doi: 10.24432/C5FS30
+  creators: J. R. Quinlan
+  target: A16
+  task: classification
+  categorical: [A1, A4, A5, A6, A7, A9, A10, A12, A13]
+  padded: [A11, A14]
+german-credit:
+  uci: 144
+  doi: 10.24432/C5NC77
+  creators: Hans Hofmann
+  target: risk
+  task: classification
+  categorical:
+    - checking
+    - credit_history
+    - purpose
+    - savings
+    - employment
+    - personal_status
+    - other_debtors
+    - property
+    - other_installments
+    - housing
+    - job
+    - telephone
+    - foreign_worker
+automobile:
+  uci: 10
+  doi: 10.24432/C5B01C
+  creators: Jeffrey Schlimmer
+  target: price
+  task: regression
+  categorical:
+    - make
+    - fuel_type
+    - aspiration
+    - num_of_doors
+    - body_style
+    - drive_wheels
+    - engine_location
+    - engine_type
+    - num_of_cylinders
+    - fuel_system
+breast-cancer:
+  uci: 17
+  doi: 10.24432/C5DW2B
+  creators: William Wolberg, Olvi Mangasarian, Nick Street, W. Street
+  target: diagnosis
+  task: classification
+  ignored: {id: an identifier}
+zoo:
+  uci: 111
+  doi: 10.24432/C5R59V
+  creators: Richard Forsyth
+  target: type
+  task: classification
+  ask: true
+  ignored: {animal_name: mostly distinct text}
+  coded:
+    - hair
+    - feathers
+    - eggs
+    - milk
+    - airborne
+    - aquatic
+    - predator
+    - toothed
+    - backbone
+    - breathes
+    - venomous
+    - fins
+    - legs
+    - tail
+    - domestic
+    - catsize
+glass:
+  uci: 42
+  doi: 10.24432/C5WW2P
+  creators: B. German
+  target: type
+  task: classification
+  ask: true
+  ignored: {id: a row number}
+occupancy:
+  uci: 357
+  doi: 10.24432/C5X01N
+  creators: Luis Candanedo
+  target: Occupancy
+  task: classification
+  ignored: {number: a row number, date: dates}
+seoul-bike:
+  uci: 560
+  doi: 10.24432/C5F62R
+  creators: Sathishkumar Veerappampalayam Easwaramoorthy
+  target: Rented Bike Count
+  task: regression
+  ignored: {Date: dates}
+  categorical: [Seasons, Holiday, Functioning Day]

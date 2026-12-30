@@ -147,6 +147,29 @@ def test_a_declaration_outranks_what_the_values_suggest() -> None:
     assert not any(d.path.startswith("columns.") for d in bound.inferred)
 
 
+@pytest.mark.parametrize(
+    ("name", "role"),
+    [
+        *((name, "ignored") for name in ("id", "ID", "customer_id", "Id number", "customerID")),
+        *((name, "numeric") for name in ("paid", "humid", "idle", "population")),
+    ],
+)
+def test_distinct_numbers_are_identifiers_only_if_named_so(name: str, role: str) -> None:
+    data = frame(**{name: [i * i for i in range(ROWS)]}, y=cycle("a", "b"))
+    bound = infer(load_specification(), data, Inputs(target="y"))
+    assert name in getattr(bound.columns, role)
+    repeated = data.assign(**{name: [i // 2 for i in range(ROWS)]})  # rather a group
+    assert name in infer(load_specification(), repeated, Inputs(target="y")).columns.numeric
+
+
+def test_a_question_mark_is_a_missing_value(tmp_path: Path) -> None:
+    file = tmp_path / "data.csv"
+    file.write_text("power,fuel\n130,?\n?,gas\n95, ?\n", encoding="utf-8")
+    data = api.read_csv(file)
+    assert data["power"].tolist()[::2] == [130, 95]
+    assert data.isna().sum().to_dict() == {"power": 1, "fuel": 2}
+
+
 def test_a_file_keeps_codes_with_leading_zeros(tmp_path: Path) -> None:
     file = tmp_path / "data.csv"
     file.write_text("zip,size,level\n00121,07,1\n40126,12,2\n,3,3\n", encoding="utf-8")
