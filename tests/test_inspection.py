@@ -49,7 +49,10 @@ def test_every_task_has_a_default_metric_that_measures_it() -> None:
     ("values", "role", "reason"),
     [
         ([i / 7 for i in range(ROWS)], "numeric", "numbers"),
-        (cycle(1, 2, 3), "numeric", "numbers"),
+        (cycle(1, 2, 3), "numeric", "few distinct whole numbers"),
+        (cycle(*range(24)), "numeric", "few distinct whole numbers"),
+        (cycle(0, 1), "numeric", "numbers"),
+        (cycle("007", "012"), "categorical", "numbers kept as text"),
         ([i * i for i in range(ROWS)], "numeric", "numbers"),  # distinct, but not consecutive
         (cycle(1.5, None), "numeric", "numbers"),
         (list(reversed(range(5, 5 + ROWS))), "ignored", "row number"),

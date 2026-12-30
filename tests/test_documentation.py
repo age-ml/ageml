@@ -11,7 +11,7 @@ from ruamel.yaml import YAML
 from ageml import api
 from ageml.components import COMPONENTS
 from ageml.runs import RunReport
-from ageml.specification import Inputs, Specification, load_specification
+from ageml.specification import Inputs, Specification, load_inputs, load_specification
 
 DOCS = Path(__file__).parents[1] / "docs"
 RECORDS = {"RepeatReport", "RevisionPreview", "RunReport"}
@@ -65,6 +65,9 @@ def test_the_migrated_example_is_a_valid_specification() -> None:
 def test_yaml_examples_use_known_fields_and_links_resolve(name: str) -> None:
     text = read(name)
     for block in re.findall(r"~~~yaml\n(.*?)~~~", text, re.DOTALL):
+        if "\ntarget: " in block:
+            assert load_inputs(block).target
+            continue
         content = YAML(typ="safe", pure=True).load(block)
         if not block.startswith("# 5") and "max_iter" not in content:
             assert set(content) <= set(Specification.model_fields)

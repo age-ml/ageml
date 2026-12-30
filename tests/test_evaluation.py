@@ -317,3 +317,23 @@ def test_coordinator_never_loads_a_model(
     _, model, final = finalized(report)
     assert final.status == "failed"
     assert RunStore.open(report.directory).get_artifact(model.artifact).startswith(b"cos")
+
+
+@pytest.mark.parametrize("form", ["%d/%m/%Y", "%m/%d/%Y", "%d.%m.%Y %H:%M", "%Y-%m-%d"])
+def test_written_dates_are_ordered_as_time(form: str) -> None:
+    days = pd.date_range("2023-11-20", periods=60)
+    data = pd.DataFrame({"x": range(60), "t": days.strftime(form), "y": np.arange(60.0)})
+    shuffled = data.sample(frac=1, random_state=0).reset_index(drop=True)
+    columns = ColumnRoles(target="y", numeric=("x",), time="t")
+    split = partition(shuffled, columns, "regression", EvaluationPlan(metric="rmse", folds=2))
+    assert set(shuffled["x"][list(split.test)]) == set(range(48, 60))
+    for fold in split.folds:
+        assert shuffled["x"][list(fold.train)].max() < shuffled["x"][list(fold.validation)].min()
+
+
+def test_dates_that_could_be_read_in_two_ways_are_refused() -> None:
+    data = pd.DataFrame({"x": range(24), "y": np.arange(24.0)})
+    data["t"] = [f"{i % 12 + 1:02}/{i // 12 + 1:02}/2024" for i in range(24)]
+    columns = ColumnRoles(target="y", numeric=("x",), time="t")
+    with pytest.raises(SpecificationError, match="day or the month first"):
+        partition(data, columns, "regression", EvaluationPlan(metric="rmse"))

@@ -1,8 +1,9 @@
 # Established datasets of the UCI Machine Learning Repository, and what AGE-ML must infer from them.
 # The kinds follow the types that UCI documents for each variable:
 #   categorical, ignored: inferred as such; every other column is a number
-#   coded: categories that UCI writes as numbers; they look like quantities, so a user must say so
-#   padded: numbers that UCI writes as 00202; they look like codes, so a user must say so too
+#   coded: categories that UCI writes as numbers; they look like quantities, so AGE-ML
+#     asks, unless they have two values, for which both kinds are the same
+#   padded: numbers that UCI writes as 00202; they look like codes, so AGE-ML asks
 #   task: inferred, or if `ask` is true, what the user answers when AGE-ML asks
 iris:
   {uci: 53, doi: 10.24432/C56C76, creators: R. A. Fisher, target: class, task: classification}

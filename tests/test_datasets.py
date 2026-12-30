@@ -8,7 +8,15 @@ import pytest
 from ruamel.yaml import YAML
 
 from ageml import api
-from ageml.specification import Inputs, SpecificationError, infer, load_specification
+from ageml.specification import (
+    Inputs,
+    Question,
+    SpecificationError,
+    dump_inputs,
+    infer,
+    load_inputs,
+    load_specification,
+)
 
 DIR = Path(__file__).parent / "data" / "uci"
 DATASETS: dict[str, dict[str, Any]] = YAML(typ="safe", pure=True).load(
@@ -17,16 +25,16 @@ DATASETS: dict[str, dict[str, Any]] = YAML(typ="safe", pure=True).load(
 SMALL = {"budget.plans": 2, "budget.trials": 2, "evaluation.folds": 1}
 
 
-def read(name: str, columns: Inputs | None = None) -> pd.DataFrame:
+def read(name: str) -> pd.DataFrame:
     """The rows whose target is known, since the others are refused."""
-    data = api.read_csv(DIR / f"{name}.csv", columns)
+    data = api.read_csv(DIR / f"{name}.csv")
     return data.dropna(subset=[DATASETS[name]["target"]]).reset_index(drop=True)
 
 
-def inputs(name: str, **more: Any) -> Inputs:
+def inputs(name: str) -> Inputs:
     """What a user gives: the target, and the task only when asked for it."""
     known = DATASETS[name]
-    return Inputs(target=known["target"], task=known["task"] if known.get("ask") else None, **more)
+    return Inputs(target=known["target"], task=known["task"] if known.get("ask") else None)
 
 
 def test_every_dataset_is_described_and_credited() -> None:
@@ -56,12 +64,32 @@ def test_columns_have_their_documented_kinds(name: str) -> None:
     reasons = {d.path.removeprefix("columns."): d.reason for d in bound.inferred}
     assert all(reason in reasons[column] for column, reason in ignored.items())
 
-    # Two mistakes that values cannot reveal, and that a user corrects.
-    coded = tuple(known.get("coded", ()))
-    assert set(coded) <= set(bound.columns.numeric)
-    declared = inputs(name, categorical=coded, numeric=padded)
-    corrected = infer(load_specification(), read(name, declared), declared)
-    assert set(corrected.columns.categorical) == {*coded, *known.get("categorical", ())}
+    assert set(known.get("coded", ())) <= set(bound.columns.numeric)
+
+
+@pytest.mark.parametrize("name", DATASETS)
+def test_what_values_cannot_reveal_is_asked(name: str) -> None:
+    known, data = DATASETS[name], read(name)
+    coded = {column for column in known.get("coded", ()) if data[column].nunique() > 2}
+    padded = set(known.get("padded", ()))
+    corrections = {
+        **{f"columns.{column}": "categorical" for column in coded},
+        **{f"columns.{column}": "numeric" for column in padded},
+    }
+
+    def documented(questions: tuple[Question, ...]) -> dict[str, str]:
+        guesses = {question.path: str(question.guess) for question in questions}
+        assert corrections.keys() <= guesses.keys()
+        assert ("task" in guesses) == known.get("ask", False)
+        return guesses | corrections | ({"task": known["task"]} if "task" in guesses else {})
+
+    target = Inputs(target=known["target"])
+    bound = infer(load_specification(), data, target, documented, strict=True)
+    assert bound.task == known["task"]
+    assert padded <= set(bound.columns.numeric)
+    assert set(bound.columns.categorical) == {*known.get("categorical", ()), *coded}
+    saved = load_inputs(dump_inputs(bound))
+    assert saved == Inputs(task=bound.task, **bound.columns.model_dump())
 
 
 @pytest.mark.parametrize("name", DATASETS)
