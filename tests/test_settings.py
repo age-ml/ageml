@@ -8,7 +8,7 @@ import pytest
 
 from ageml import api, defaults
 from ageml.__main__ import main
-from ageml.cli import SPECIFIED, read_env_file, resolve
+from ageml.cli.settings import SPECIFIED, read_env_file, resolve
 from ageml.domain import seconds
 from ageml.resources import DIR_EXAMPLES
 from ageml.specification import Budget, load_specification
@@ -183,7 +183,7 @@ def test_mistakes_in_settings_are_visible(
 
 
 def test_the_published_template_lists_real_settings_with_their_defaults() -> None:
-    from ageml.cli import SETTINGS, shown
+    from ageml.cli.settings import SETTINGS, shown
 
     text = (ROOT / ".env.example").read_text(encoding="utf-8")
     listed = dict(re.findall(r"^# ?(AGEML_\w+)=(.*?)(?:  #.*)?$", text, re.MULTILINE))
