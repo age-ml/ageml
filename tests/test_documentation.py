@@ -78,7 +78,7 @@ def test_yaml_examples_use_known_fields_and_links_resolve(name: str) -> None:
 
 def test_the_specification_in_the_readme_runs_and_is_easy_to_read(tmp_path: Path) -> None:
     text = (DOCS.parent / "README.md").read_text(encoding="utf-8")
-    (example,) = re.findall(r"~~~yaml\n(.*?)~~~", text, re.DOTALL)
+    (example,) = re.findall(r"~~~yaml\n(version.*?)~~~", text, re.DOTALL)
     assert "@" not in example
     ages = [float(20 + i % 50) for i in range(120)]
     data = pd.DataFrame(

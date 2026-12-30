@@ -133,7 +133,7 @@ def test_its_parameters_are_checked_before_a_run(parameters: str, message: str) 
         ("sklearn.ensemble.StackingClassifier", "without arguments"),
         ("sklearn.cluster.DBSCAN", "no `predict` method"),
         ("os.path.join", "'os' is not allowed"),
-        ("ExtraTreesClassifier", "write the path of a class"),
+        ("ExtraTreezClassifier", "write the path of a class"),
         (f"{TREES}@1", "unknown candidate"),
     ],
 )

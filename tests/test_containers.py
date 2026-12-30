@@ -9,16 +9,20 @@ import subprocess
 import threading
 import time
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 import pytest
 from builders import make_specification
+from scripted import LLM_SETTINGS, ScriptedBroker
 
 from ageml import api
 from ageml.__main__ import main
 from ageml.domain import ColumnRoles, Environment, Failure, Success
 from ageml.execution import FILE_MODEL, FILE_OUTCOME, ContainerBackend, Job, LocalBackend, Mode
+from ageml.llm import LLMRequest
 from ageml.runs import RunStore
+from ageml.specification import Inputs, Specification
 
 IMAGE = "localhost/ageml-worker"
 FACTORY = "def build_pipeline(context):\n    "
@@ -278,3 +282,49 @@ def test_an_edited_pipeline_runs_in_the_container(
     assert [c.revision.origin for c in second.configurations] == ["human"] * 2
     assert [c.score for c in second.configurations] == [c.score for c in first.configurations]
     assert second.final_evaluation is not None and second.final_evaluation.status == "complete"
+
+
+SCALER = """
+import numpy as np
+from sklearn.base import BaseEstimator, TransformerMixin
+
+
+class HalfScaler(TransformerMixin, BaseEstimator):
+    def __init__(self, factor=0.5):
+        self.factor = factor
+
+    def fit(self, X, y=None):
+        self.n_features_in_ = np.asarray(X).shape[1]
+        return self
+
+    def transform(self, X):
+        return np.asarray(X, dtype=float) * self.factor
+"""
+
+
+@pytest.mark.container
+def test_written_components_are_tried_trained_and_loaded_inside(
+    numeric_frame: pd.DataFrame, tmp_path: Path
+) -> None:
+    def script(request: LLMRequest) -> Any:
+        return {"source": SCALER, "analysis": "", "problems": [], "verdict": "correct"}
+
+    steps = {
+        "imputer": {"candidates": {"simple_imputer": None}},
+        "scaler": {"candidates": {"half_scaler": {"describe": "Halve.", "factor": [0.5]}}},
+        "model": {"candidates": {"logistic_regression": None}},
+    }
+    generation = {"approval": "checks"}
+    spec = make_specification(steps=steps, llm=LLM_SETTINGS, generation=generation)
+    backend = ContainerBackend(IMAGE)
+    unwritten = Specification.model_validate_json(
+        spec.model_dump_json(include=set(Specification.model_fields))
+    )
+    inputs = Inputs.model_validate({**dict(spec.columns), "task": spec.task})
+    broker = ScriptedBroker(script)
+    options: dict[str, Any] = {"runs_dir": tmp_path, "backend": backend, "broker": broker}
+    report = api.run(numeric_frame, unwritten, inputs, **options)
+    assert report.best is not None and "HalfScaler" in report.best.source
+    assert report.final_evaluation is not None and report.final_evaluation.result is not None
+    found = api.predict(report.directory, numeric_frame, backend=backend)
+    assert len(found) == len(numeric_frame) and not leftovers()
