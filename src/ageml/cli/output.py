@@ -36,6 +36,11 @@ def inferred(spec: "BoundSpecification") -> None:
         )
 
 
+def sampled(rows: int, source_rows: int | None) -> None:
+    if source_rows is not None and rows < source_rows:
+        print(f"sample: {rows} random rows of {source_rows}; models and scores rest on these alone")
+
+
 def plans(report: "PlanningReport", llm: "LLM | None") -> int:
     print(f"{report.status}: {len(report.plans)} plans")
     for planned in report.plans:

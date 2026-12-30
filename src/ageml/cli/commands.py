@@ -53,14 +53,18 @@ class Invocation(NamedTuple):
     def dataset(self) -> "tuple[pd.DataFrame, BoundSpecification]":
         """The data and the specification completed for it, after showing what was inferred."""
         from ageml import api
+        from ageml.sampling import SOURCE_ROWS
 
         specification, inputs = self.specification(), self.inputs()
         file, strict = self.arguments.data, self.arguments.strict
+        if self.arguments.rows is not None:
+            file = api.sample_csv(file, self.arguments.rows, target=inputs.target)
         data = api.read_csv(file, inputs)
         decide = questions.ask if questions.interactive() else None
         bound = api.inspect(data, specification, inputs, decide=decide, strict=strict)
         if any(item.source == "user" for item in bound.inferred):
             data = api.read_csv(file, bound.columns)  # numbers may turn out to be text, or not
+        output.sampled(len(data), data.attrs.get(SOURCE_ROWS))
         output.inferred(bound)
         return data, bound
 

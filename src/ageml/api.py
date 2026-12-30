@@ -29,6 +29,7 @@ from ageml.runs import (
     runs_folder,
     unedited,
 )
+from ageml.sampling import UNKNOWN, Sample, read, require_memory, sample_csv
 from ageml.search import Proposal
 from ageml.specification import (
     BoundSpecification,
@@ -62,21 +63,24 @@ __all__ = [
     "revise",
     "run",
     "run_plan",
+    "sample_csv",
 ]
 
-UNKNOWN = ["?", " ?"]  # what many published files write, besides what pandas recognizes
 PREDICTED_ROWS = 100_000  # at a time, so that a file need not fit in memory
 RUNS_DIR = runs_folder(Path(defaults.HOME))
 
 
-def read_csv(path: Path, columns: ColumnRoles | None = None) -> pd.DataFrame:
+def read_csv(source: Path | Sample, columns: ColumnRoles | None = None) -> pd.DataFrame:
     """Read a CSV file, keeping declared categories, and codes such as 007, as the text they are.
 
-    A lone question mark is a missing value, as an empty cell is.
+    A lone question mark is a missing value, as an empty cell is. A file that would not fit in
+    memory is refused: give a sample of it, made by `sample_csv`.
     """
     columns = columns or ColumnRoles()
+    if not isinstance(source, Sample):
+        require_memory(Path(source))
     # shortcut: the file is read twice, sample the first time if large files make it slow
-    text = pd.read_csv(path, dtype="str", na_values=UNKNOWN)
+    text = read(source, dtype="str")
     coded = [
         name
         for name in text.columns
@@ -84,7 +88,7 @@ def read_csv(path: Path, columns: ColumnRoles | None = None) -> pd.DataFrame:
     ]
     textual = {*columns.features, *coded} - {*columns.numeric}
     kept = dict.fromkeys(sorted(textual & {*text.columns}), "str")
-    return pd.read_csv(path, dtype=kept, na_values=UNKNOWN, low_memory=False)
+    return read(source, dtype=kept, low_memory=False)
 
 
 def inspect(

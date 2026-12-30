@@ -37,7 +37,8 @@ dataset, to be edited.
 
 | Operation | Purpose | Command |
 |---|---|---|
-| `read_csv(path, columns)` | Read a CSV file, keeping declared categories and codes such as `007` as text, and `?` as missing | `--data` |
+| `read_csv(source, columns)` | Read a CSV file, keeping declared categories and codes such as `007` as text, and `?` as missing | `--data` |
+| `sample_csv(path, rows, seed=, target=)` | Draw random rows of a [large file](specification.md#files-larger-than-memory), for `read_csv` | `--rows` |
 | `inspect(data, specification, inputs, decide, strict)` | Infer what `inputs` leaves out, without running anything | `ageml inspect` |
 | `plan(data, specification, inputs)` | List admissible plans without running anything | `ageml plan` |
 | `run(data, specification, inputs, runs_dir=)` | Plan, search and finalize | `ageml run` |

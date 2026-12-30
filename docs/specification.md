@@ -141,6 +141,21 @@ they are refused.
 `sample_weight` and `sensitive` exist in `Inputs`, but data using them is refused until they have an
 effect.
 
+### Files larger than memory
+
+A table takes about five times the size of its file. When that does not fit, AGE-ML refuses the
+file before reading it, and `--rows` makes it work on random rows, drawn in one pass:
+
+~~~bash
+ageml run --data clicks.csv --target bought --rows 200000
+ageml predict ~/.ageml/runs/RUN_ID --data clicks.csv --output all.csv  # of any size
+~~~
+
+Search, final model and test all use the sample, always the same one for a file; the report says how
+many rows the file has. A sample without any row of some class is an error. Each worker holds
+a copy of its rows, so leave room for `--execution-workers` of them. Most models of scikit-learn
+need all their rows at once, so AGE-ML does not train on more than fits in memory.
+
 ## Pipeline
 
 ~~~yaml

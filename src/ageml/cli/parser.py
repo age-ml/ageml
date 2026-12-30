@@ -101,6 +101,11 @@ def _add_inputs(command: argparse.ArgumentParser) -> None:
     )
     group.add_argument("--data", type=Path, required=True, help="CSV file")
     group.add_argument(
+        "--rows",
+        type=int,
+        help="work on this many random rows, for a file larger than memory",
+    )
+    group.add_argument(
         "--dataset",
         type=Path,
         metavar="FILE",

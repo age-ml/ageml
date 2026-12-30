@@ -214,6 +214,7 @@ class DatasetSnapshot(Record):
     names: tuple[str, ...]
     dtypes: tuple[str, ...]
     rows: int
+    source_rows: int | None = None  # of the file these rows were drawn from
 
 
 class DataArtifact(Record):

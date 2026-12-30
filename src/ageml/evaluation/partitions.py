@@ -24,6 +24,7 @@ from ageml.domain import (
     Task,
     digest,
 )
+from ageml.sampling import SOURCE_ROWS
 from ageml.specification import (
     ISO,
     YEAR_LAST,
@@ -47,6 +48,7 @@ def snapshot(data: pd.DataFrame, columns: ColumnRoles) -> DatasetSnapshot:
         names=tuple(data.columns),
         dtypes=dtypes,
         rows=len(data),
+        source_rows=data.attrs.get(SOURCE_ROWS),
     )
 
 
