@@ -421,6 +421,12 @@ def component(candidate_id: str) -> Component:
         raise ValueError(f"unknown candidate {candidate_id!r}") from None
 
 
+def latest(name: str) -> str:
+    """Complete a name that has no version with the latest one; leave any other as it is."""
+    found = [use for use in COMPONENTS if use.partition("@")[0] == name]
+    return max(found, key=lambda use: int(use.partition("@")[2]), default=name)
+
+
 def pipeline_path(candidate_ids: Iterable[str]) -> str:
     """The pipeline class of a plan: only imbalanced-learn's lets a step change the rows."""
     library = "imblearn" if any(component(c).resamples for c in candidate_ids) else "sklearn"

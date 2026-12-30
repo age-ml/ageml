@@ -58,8 +58,15 @@ list `routes`, each sending one column kind through its own `steps`. Ids are uni
 the document because they own parameters: `imputer` and `classifier` can both declare
 `max_iter`, and one candidate can occur in several stages.
 
-A candidate names an exact registry entry in `use` and gives a domain to some of its
+A candidate names a registry entry in `use` and gives a domain to some of its
 `parameters`; undeclared parameters keep the library default.
+
+The number after `@` is the version of AGE-ML's definition of the component, not of the library
+that implements it. Without it, a name means the latest version, in candidates and constraints
+alike: `standard_scaler` is `standard_scaler@1` until there is a second. The run records the full
+name, so resuming it never changes what it uses. Write the version when a file must keep its
+meaning after an upgrade of AGE-ML, and write it in all the places that name the candidate or in
+none.
 
 ~~~yaml
 max_iter: [100, 300]                       # choices

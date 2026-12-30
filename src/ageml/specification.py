@@ -34,7 +34,7 @@ from ageml.domain import (
     Value,
 )
 from ageml.llm import LLM
-from ageml.registry import COMPONENTS, METRICS, canonical_value, component, supports
+from ageml.registry import COMPONENTS, METRICS, canonical_value, component, latest, supports
 from ageml.settings import Budget, Execution, GenerationPolicy, SearchPolicy, Seeds
 
 
@@ -73,8 +73,12 @@ type DomainSpec = Annotated[
 ]
 
 
+# Completed on loading, so that everything after it, saved runs included, sees full names.
+type Use = Annotated[str, AfterValidator(latest)]
+
+
 class Candidate(Record):
-    use: str
+    use: Use
     parameters: Annotated[
         Mapping[str, DomainSpec],
         AfterValidator(MappingProxyType),
@@ -106,7 +110,7 @@ class Atom(Record):
     """True when the step is present and, if `use` is given, selects one of those candidates."""
 
     step: str
-    use: tuple[str, ...] = ()
+    use: tuple[Use, ...] = ()
 
 
 class Bounds(Record):

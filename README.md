@@ -6,6 +6,44 @@ Implemented so far: strict YAML specifications for classification and regression
 declarative constraints, compiled into a reviewed template or written by an LLM and verified,
 searched by grid, random or TPE, and executed with complete provenance (roadmap stages S1-S9).
 
+Say what a pipeline may contain, and AGE-ML searches for the best one that obeys your rules:
+
+~~~yaml
+version: 1
+task: classification
+columns: {target: churned, numeric: [age, income], categorical: [country]}
+evaluation: {metric: balanced_accuracy}
+pipeline:
+  - id: features
+    routes:
+      - id: numbers
+        columns: numeric
+        steps:
+          - id: imputer
+            candidates: [{use: simple_imputer}]
+          - id: scaler
+            optional: true
+            candidates: [{use: standard_scaler}, {use: robust_scaler}]
+      - id: categories
+        columns: categorical
+        steps:
+          - id: encoder
+            candidates: [{use: one_hot_encoder}]
+  - id: model
+    candidates:
+      - use: random_forest_classifier
+        parameters: {n_estimators: [100, 300]}
+      - use: k_neighbors_classifier
+        parameters: {n_neighbors: [3, 10, 30]}
+constraints:
+  - id: neighbors-need-scaling
+    when: {steps: [{step: model, use: [k_neighbors_classifier]}]}
+    require: [{step: scaler}]
+~~~
+
+Names mean the latest version of a component; write `standard_scaler@1` to
+[pin one](docs/specification.md#pipeline).
+
 ~~~bash
 ageml validate specification.yaml
 ageml plan specification.yaml --data data.csv
