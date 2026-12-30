@@ -1,5 +1,6 @@
-"""Strict loading of a specification from YAML and overrides."""
+"""Strict loading of specifications and dataset inputs from YAML."""
 
+import io
 from collections.abc import Mapping
 from pathlib import Path
 from types import MappingProxyType
@@ -12,9 +13,10 @@ from ruamel.yaml import YAML
 from ruamel.yaml.constructor import DuplicateKeyError
 from ruamel.yaml.error import MarkedYAMLError, YAMLError
 
+from ageml.domain import Record
 from ageml.resources import FILE_DEFAULT_SPECIFICATION
 from ageml.specification.defects import Issue, SpecificationError, defects
-from ageml.specification.records import Specification, as_tuples
+from ageml.specification.records import BoundSpecification, Inputs, Specification, as_tuples
 
 # Mistakes that deserve more than "not permitted".
 GIVEN = {
@@ -33,27 +35,60 @@ def load_specification(
 
     `overrides` replaces settings by path, such as `{"budget.trials": 50}`.
     """
+    spec = _validated(Specification, _overridden(_document(source), overrides), GIVEN)
+    if issues := list(defects(spec)):
+        raise SpecificationError(issues)
+    return spec
+
+
+def load_inputs(source: str | Path) -> Inputs:
+    """Load what is known about a dataset from YAML text, or from a file given as a Path."""
+    return _validated(Inputs, _document(source))
+
+
+def dump_inputs(bound: BoundSpecification) -> str:
+    """The inputs of a completed specification as YAML, with what was guessed as comments."""
+    known = {"task": bound.task, **bound.columns.model_dump(mode="json")}
+    buffer = io.StringIO()
+    yaml = YAML(typ="safe", pure=True)
+    yaml.sort_base_mapping_type_on_output = False  # type: ignore[assignment]
+    yaml.default_flow_style = False
+    yaml.allow_unicode = True
+    yaml.dump({name: value for name, value in known.items() if value}, buffer)
+    guesses = [
+        f"#   {item.path.partition('.')[2]!r}: {item.answer}, or maybe {item.alternative}"
+        f" ({item.reason})\n"
+        for item in bound.inferred
+        if item.source == "guess"
+    ]
+    heading = "# Guessed; move a column to correct it:\n" if guesses else ""
+    return "".join([heading, *guesses, buffer.getvalue()])
+
+
+def _document(source: str | Path) -> Any:
     text = source.read_text(encoding="utf-8") if isinstance(source, Path) else source
     try:
-        document = YAML(typ="safe", pure=True).load(text)
+        return as_tuples(YAML(typ="safe", pure=True).load(text))
     except DuplicateKeyError as error:
         raise SpecificationError([_located(error, "duplicate key")]) from None
     except MarkedYAMLError as error:
         raise SpecificationError([_located(error, error.problem or "invalid YAML")]) from None
     except YAMLError as error:
         raise SpecificationError([Issue(path="document", message=str(error))]) from None
+
+
+def _validated[T: Record](
+    model: type[T], document: Any, explained: Mapping[str, str] = MappingProxyType({})
+) -> T:
     try:
-        spec = Specification.model_validate(_overridden(as_tuples(document), overrides))
+        return model.model_validate(document)
     except ValidationError as error:
         issues = [
-            Issue(path=path, message=GIVEN.get(path, detail["msg"]))
+            Issue(path=path, message=explained.get(path, detail["msg"]))
             for detail in error.errors()
             for path in [_path(detail["loc"])]
         ]
         raise SpecificationError(issues) from None
-    if issues := list(defects(spec)):
-        raise SpecificationError(issues)
-    return spec
 
 
 def _overridden(document: Any, overrides: Mapping[str, object]) -> Any:

@@ -18,6 +18,9 @@ def build_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command")
     validate = commands.add_parser("validate", help="check a specification")
     commands.add_parser("schema", help="print the specification's JSON Schema")
+    inspect = commands.add_parser(
+        "inspect", help="show, correct and save what is inferred from a CSV file"
+    )
     plan = commands.add_parser("plan", help="list admissible plans for a CSV file")
     run = commands.add_parser("run", help="run a specification on a CSV file")
     settings = commands.add_parser(
@@ -32,7 +35,10 @@ def build_parser() -> argparse.ArgumentParser:
     show = candidates.add_parser("show", help="describe one, with its parameters and defaults")
     show.add_argument("name", help="such as pca, or pca@1 for one version")
     validate.add_argument("specification", type=Path, help="YAML file")
-    for command in (plan, run):
+    inspect.add_argument(
+        "--save", type=Path, metavar="FILE", help="write the answers for --dataset; a new YAML file"
+    )
+    for command in (inspect, plan, run):
         command.add_argument(
             "--spec",
             dest="specification",
@@ -59,7 +65,7 @@ def build_parser() -> argparse.ArgumentParser:
     machine = {setting.path: setting for setting in LOCAL}
     for command in (run, settings):
         _add_settings(command, [*LOCAL, *SPECIFIED])
-    for command in (validate, plan):
+    for command in (validate, inspect, plan):
         _add_settings(command, SPECIFIED)
     tracking = [machine[name] for name in ("home", "mlflow_uri", "mlflow_experiment")]
     for command in (resume, finalize, revise):
@@ -70,9 +76,20 @@ def build_parser() -> argparse.ArgumentParser:
 
 def _add_inputs(command: argparse.ArgumentParser) -> None:
     group = command.add_argument_group(
-        "dataset", "What is left out is inferred and shown, except for the group and time columns."
+        "dataset",
+        "What is left out is inferred and shown. In a terminal, AGE-ML asks about what is in doubt;"
+        " elsewhere it takes its best guess.",
     )
     group.add_argument("--data", type=Path, required=True, help="CSV file")
+    group.add_argument(
+        "--dataset",
+        type=Path,
+        metavar="FILE",
+        help="answers saved by inspect; options win",
+    )
+    group.add_argument(
+        "--strict", action="store_true", help="refuse to guess, and name what is in doubt"
+    )
     group.add_argument("--target", metavar="COLUMN", help="what to predict, if anything")
     group.add_argument(
         "--task",

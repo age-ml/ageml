@@ -1,5 +1,6 @@
 """Reports as text. Functions that present a result return the command's exit status."""
 
+import sys
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -15,15 +16,24 @@ SHOWN = 8  # columns named before the rest are only counted
 def inferred(spec: "BoundSpecification") -> None:
     """What was inferred and why, with together the columns that have the same reason."""
     columns: dict[tuple[str, str], list[str]] = {}
+    guessed = 0
     for item in spec.inferred:
         section, _, name = item.path.partition(".")
         if section == "columns":
-            columns.setdefault((item.answer, item.reason), []).append(name)
+            maybe = f", or maybe {item.alternative}" if item.source == "guess" else ""
+            guessed += item.source == "guess"
+            columns.setdefault((item.answer + maybe, item.reason), []).append(name)
         else:
             print(f"{name or section}: {item.answer} ({item.reason})")
     for (role, reason), names in sorted(columns.items(), reverse=True):
         more = f" and {len(names) - SHOWN} more" if len(names) > SHOWN else ""
         print(f"{role}: {', '.join(names[:SHOWN])}{more} ({reason})")
+    if guessed:
+        print(
+            f"warning: columns guessed: {guessed}; correct them with options such as "
+            "--categorical, or once and for all with `ageml inspect --save FILE`",
+            file=sys.stderr,
+        )
 
 
 def plans(report: "PlanningReport", llm: "LLM | None") -> int:

@@ -9,7 +9,7 @@ from importlib.util import find_spec
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
 
-from ageml.cli import output
+from ageml.cli import output, questions
 from ageml.cli.parser import build_parser
 from ageml.cli.settings import (
     FILE_ENV,
@@ -29,7 +29,7 @@ if TYPE_CHECKING:
 
     from ageml.execution import ContainerBackend
     from ageml.runs import Observer
-    from ageml.specification import BoundSpecification, Specification
+    from ageml.specification import BoundSpecification, Inputs, Specification
 
 
 class Invocation(NamedTuple):
@@ -53,16 +53,38 @@ class Invocation(NamedTuple):
     def dataset(self) -> "tuple[pd.DataFrame, BoundSpecification]":
         """The data and the specification completed for it, after showing what was inferred."""
         from ageml import api
-        from ageml.specification import Inputs
 
-        specification = self.specification()
-        inputs = Inputs(
-            **{n: v for n, v in vars(self.arguments).items() if n in Inputs.model_fields}
-        )
-        data = api.read_csv(self.arguments.data, inputs)
-        bound = api.inspect(data, specification, inputs)
+        specification, inputs = self.specification(), self.inputs()
+        file, strict = self.arguments.data, self.arguments.strict
+        data = api.read_csv(file, inputs)
+        decide = questions.ask if questions.interactive() else None
+        bound = api.inspect(data, specification, inputs, decide=decide, strict=strict)
+        if any(item.source == "user" for item in bound.inferred):
+            data = api.read_csv(file, bound.columns)  # numbers may turn out to be text, or not
         output.inferred(bound)
         return data, bound
+
+    def inputs(self) -> "Inputs":
+        """The options about the dataset, over what a file says of the columns they do not name."""
+        from ageml.specification import Inputs, load_inputs
+
+        arguments = vars(self.arguments)
+        given = {name: arguments[name] for name in Inputs.model_fields if arguments.get(name)}
+        if self.arguments.dataset is None:
+            return Inputs(**given)
+        saved = load_inputs(self.arguments.dataset)
+        named = {n for v in given.values() for n in (v if isinstance(v, tuple) else (v,))}
+        merged: dict[str, Any] = {"task": given.get("task", saved.task)}
+        if "task" not in given and given.get("target", saved.target) != saved.target:
+            merged["task"] = None  # that of another target
+        for name in Inputs.model_fields.keys() - {"task"}:
+            value = getattr(saved, name)
+            if isinstance(value, tuple):
+                kept = tuple(item for item in value if item not in named)
+                merged[name] = kept + given.get(name, ())
+            else:
+                merged[name] = given.get(name) or (None if value in named else value)
+        return Inputs(**merged)
 
     def backend(self, threads: int) -> "ContainerBackend | None":
         from ageml.execution import ContainerBackend
@@ -152,6 +174,20 @@ def _settings(invocation: Invocation) -> int:
 def _validate(invocation: Invocation) -> int:
     invocation.specification()
     print(f"{invocation.arguments.specification}: valid")
+    return 0
+
+
+def _inspect(invocation: Invocation) -> int:
+    from ageml.specification import dump_inputs
+
+    file = invocation.arguments.save
+    if file is not None and file.exists():
+        raise ValueError(f"{file} already exists; name a new file")
+    _, bound = invocation.dataset()
+    if file is not None:
+        with file.open("x", encoding="utf-8", newline="\n") as stream:
+            stream.write(dump_inputs(bound))
+        print(f"saved: {file}")
     return 0
 
 
@@ -259,6 +295,7 @@ PLAIN: Mapping[str, Callable[[Namespace], int]] = {"schema": _schema, "candidate
 CONFIGURED: Mapping[str, Callable[[Invocation], int]] = {
     "settings": _settings,
     "validate": _validate,
+    "inspect": _inspect,
     "plan": _plan,
     "run": _run,
     "resume": _resume,

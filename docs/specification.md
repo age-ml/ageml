@@ -56,30 +56,67 @@ ageml run --data customers.csv --task clustering --ignored segment
 
 Only `--data` is always needed, and a target unless the task has none. Without `--spec`, the
 [default specification](#default-specification) covers every task. What you do not declare is
-inferred by fixed rules from all rows, shown before the run starts and recorded with it:
+inferred by fixed rules from all rows, shown before the run starts and recorded with it. Where the
+evidence allows two answers, AGE-ML asks, or takes the first one as its guess:
 
 | Question | Evidence | Answer |
 |---|---|---|
 | Task (`--task`) | The specification allows only one with a target | That one |
 | | Text, booleans or two distinct values in the target | `classification` |
 | | Numbers with fractions, or more than 30 distinct whole numbers | `regression` |
-| | Fewer distinct whole numbers | None: an error asks you |
+| | Fewer distinct whole numbers | `classification` or `regression`, never guessed |
 | Metric (`--evaluation-metric`) | The task | `balanced_accuracy`, `rmse` or `silhouette` |
 | Kind of a column (`--numeric`, `--categorical`) | Numbers | `numeric` |
-| | Text, booleans, or digits with leading zeros in the file | `categorical` |
+| | Up to 30 distinct whole numbers, repeated, but more than two | `numeric` or `categorical` |
+| | Text or booleans | `categorical` |
+| | Digits kept as text, for their leading zeros | `categorical` or `numeric` |
 | Left out (`--ignored`) | Consecutive whole numbers, one per row | `ignored`, as a row number |
 | | Whole numbers without repetitions in a column named like `customer_id` | `ignored`, as an identifier |
-| | Dates, or text that is mostly distinct, such as names and comments | `ignored` |
+| | Dates | `ignored` or `time` |
+| | Text that is mostly distinct, such as names and comments | `ignored`, or `categorical` if some repeats |
+| How to split (`--group`, `--time`) | Repeated values in a column named like `customer_id` | Its kind, or `group` |
 
-A cell with only `?` is a missing value, as an empty one is.
+A cell with only `?` is a missing value, as an empty one is. Pipelines receive categories as text,
+whatever their type in the data.
 
-Check the answers: a code such as `40126` looks like a quantity, so declare it with
-`--categorical`, and a quantity padded to `00202` looks like a code, so declare it with `--numeric`.
-`--task` also takes a family, `prediction` or `structure`. A forgotten target is an
-error, never a clustering, unless the specification allows nothing else.
+Check the answers all the same: a code such as `40126` looks like any quantity, so nothing asks
+about it; declare it with `--categorical`. `--task` also takes a family, `prediction` or
+`structure`. A forgotten target is an error, never a clustering, unless the specification allows
+nothing else.
+
+### Settling doubts
+
+In a terminal, commands ask once for all columns with the same doubt:
+
+~~~console
+$ ageml inspect --data bikes.csv --target cnt --save bikes.yaml
+few distinct whole numbers: season, mnth, hr
+  taken as numeric; which are categorical instead? (names separated by commas, all, or Enter) season
+~~~
+
+Elsewhere, as in scripts and pipes, guesses are taken and a warning counts them; with `--strict`
+they are errors. A task in doubt is always an error there. `inspect` runs nothing, and `--save`
+writes the answers to a new file, with what was only guessed as comments:
+
+~~~yaml
+# Guessed; move a column to correct it:
+#   'dteday': ignored, or maybe time (dates)
+task: regression
+target: cnt
+numeric: [mnth, hr, temp]
+categorical: [season]
+ignored: [dteday]
+~~~
+
+`--dataset bikes.yaml` then replaces the questions in `plan` and `run`. Options outrank the file,
+and columns that neither mentions are inferred. From Python, `inspect` takes a function that
+[answers the questions](api.md).
 
 `--group` keeps the rows of a group on one side of every split, and `--time` trains on the past and
-tests on the future. They are never inferred, and forgetting one can inflate scores.
+tests on the future. AGE-ML may ask about them but never guesses them, and forgetting one can
+inflate scores. Dates written as text are ordered as dates; if day and month cannot be told apart,
+they are refused.
+
 `sample_weight` and `sensitive` exist in `Inputs`, but data using them is refused until they have an
 effect.
 

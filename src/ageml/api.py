@@ -31,6 +31,7 @@ from ageml.runs import (
 from ageml.search import Proposal
 from ageml.specification import (
     BoundSpecification,
+    Decider,
     Inputs,
     Specification,
     SpecificationError,
@@ -82,17 +83,24 @@ def read_csv(path: Path, columns: ColumnRoles | None = None) -> pd.DataFrame:
 
 
 def inspect(
-    data: pd.DataFrame, specification: Specification, inputs: Inputs | None = None
+    data: pd.DataFrame,
+    specification: Specification,
+    inputs: Inputs | None = None,
+    *,
+    decide: Decider | None = None,
+    strict: bool = False,
 ) -> BoundSpecification:
     """Complete a specification for a dataset, inferring what `inputs` leaves out.
 
-    `plan`, `run` and `repeat` do the same; call this first to see what they would infer.
+    `decide` receives every question in doubt at once and returns the answers it has, by path.
+    Without an answer the best guess is taken, or refused if `strict`. `plan`, `run` and `repeat`
+    guess; pass them the result of this function to do otherwise.
     """
     if isinstance(specification, BoundSpecification):
         if inputs is not None:
             raise ValueError("this specification already has the inputs of a dataset")
         return specification
-    return infer(specification, data, inputs)
+    return infer(specification, data, inputs, decide, strict=strict)
 
 
 def plan(

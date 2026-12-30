@@ -21,12 +21,23 @@ report = api.run(data, spec, Inputs(target="churned"))
 the completed specification, whose `inferred` lists each answer with its reason; so does
 `report.specification`. Pass either instead of a plain one to repeat a run without inferring again.
 
+To settle [doubts](specification.md#settling-doubts), give `inspect` a function. It receives all
+questions at once, each with `path`, `options`, `reason` and `guess`, and returns the answers it has:
+
+~~~python
+bound = api.inspect(data, spec, inputs, decide=lambda questions: {"columns.season": "categorical"})
+report = api.run(data, bound)
+~~~
+
+`load_inputs(path)` and `dump_inputs(bound)`, from `ageml.specification`, read and write the file
+that `--dataset` takes.
+
 ## Operations
 
 | Operation | Purpose | Command |
 |---|---|---|
 | `read_csv(path, columns)` | Read a CSV file, keeping declared categories and codes such as `007` as text, and `?` as missing | `--data` |
-| `inspect(data, specification, inputs)` | Infer what `inputs` leaves out, without running anything | |
+| `inspect(data, specification, inputs, decide, strict)` | Infer what `inputs` leaves out, without running anything | `ageml inspect` |
 | `plan(data, specification, inputs)` | List admissible plans without running anything | `ageml plan` |
 | `run(data, specification, inputs, runs_dir=)` | Plan, search and finalize | `ageml run` |
 | `repeat(data, specification, inputs, runs_dir=)` | Run it `seeds.repeats` times with different seeds | `ageml run --seeds-repeats` |

@@ -156,9 +156,9 @@ ageml run --data customers.csv --task clustering
 - Without `--spec`, a default specification covers every supported task.
 - Column kinds and roles (`numeric`, `categorical`, `ignored`, `group`, `time`) are inferred or
   declared. For many columns, a dataset file can hold them, and one command can write it from what
-  was inferred, for the user to correct *(proposed)*.
-- `group` and `time` are never inferred, because missing one silently inflates scores. AGE-ML may
-  warn when a column looks like one.
+  was inferred, for the user to correct.
+- `group` and `time` are never inferred, because missing one silently inflates scores. AGE-ML
+  asks when a column looks like one.
 
 ## 5. Inspection
 
@@ -283,6 +283,7 @@ Later: multi-output regression, multilabel and ordinal classification, survival,
 1. The language: steps, blocks, constraints and names. Done.
 2. Dataset inputs at launch, the registry of tasks and inference by fixed rules, for the three
    tasks supported now. Done.
-3. Reported metrics, and pluggable inspection: sampling, a language model, the user.
+3. Pluggable inspection: questions, the user and a function as deciders, and the dataset file are
+   done; a language model, sampling and reported metrics are next.
 4. Anomaly detection, then dimensionality reduction, then ranking.
 5. Forecasting, after its own design.

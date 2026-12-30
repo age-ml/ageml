@@ -22,8 +22,9 @@ ignored: customer (a row number)
 categorical: country (text)
 ~~~
 
-[Correct what it got wrong](docs/specification.md#dataset) with options such as `--task`,
-`--numeric` and `--ignored`. Without a target, name a task: `--task clustering`.
+In a terminal it asks about what is in doubt; `ageml inspect --save FILE` keeps your answers for
+`--dataset FILE`. [Correct what it got wrong](docs/specification.md#dataset) with options such as
+`--task`, `--numeric` and `--ignored`. Without a target, name a task: `--task clustering`.
 
 To decide what a pipeline may contain, write a specification. It names no dataset, so it can serve
 many:

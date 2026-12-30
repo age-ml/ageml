@@ -8,8 +8,8 @@ from ageml.specification.defects import (
     plan_defects,
     preflight,
 )
-from ageml.specification.inspection import infer
-from ageml.specification.loading import load_specification
+from ageml.specification.inspection import Decider, infer
+from ageml.specification.loading import dump_inputs, load_inputs, load_specification
 from ageml.specification.policies import Budget, Execution, GenerationPolicy, SearchPolicy, Seeds
 from ageml.specification.records import (
     Block,
@@ -20,6 +20,7 @@ from ageml.specification.records import (
     Decision,
     Inputs,
     Part,
+    Question,
     Rule,
     Specification,
     Step,
@@ -33,6 +34,7 @@ __all__ = [
     "Budget",
     "Condition",
     "DataCondition",
+    "Decider",
     "Decision",
     "Execution",
     "GenerationPolicy",
@@ -40,6 +42,7 @@ __all__ = [
     "Issue",
     "Node",
     "Part",
+    "Question",
     "Rule",
     "SearchPolicy",
     "Seeds",
@@ -49,7 +52,9 @@ __all__ = [
     "applicable",
     "bind",
     "data_defects",
+    "dump_inputs",
     "infer",
+    "load_inputs",
     "load_specification",
     "plan_defects",
     "preflight",

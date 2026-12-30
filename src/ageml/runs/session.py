@@ -9,6 +9,7 @@ import pandas as pd
 from ageml.components import METRICS
 from ageml.domain import (
     Binding,
+    ColumnRoles,
     Failure,
     FoldResult,
     Outcome,
@@ -66,7 +67,7 @@ class Session:
             store=store,
             request=request,
             partition=partition,
-            features=positional[list(request.columns.features)],
+            features=_features(positional, request.columns),
             target=reference(positional, request.columns, request.task, partition),
             backend=backend,
             cancel=controls.cancel,
@@ -96,6 +97,12 @@ class Session:
             return outcome
         metric, classes = self.request.evaluation.metric, self.partition.classes
         return judge_output(metric, self.target, rows, classes, outcome, role)
+
+
+def _features(data: pd.DataFrame, columns: ColumnRoles) -> pd.DataFrame:
+    """The feature columns, with categories as text: imputers refuse booleans and mixed fills."""
+    kinds = {n: "str" for n in columns.categorical if not isinstance(data[n].dtype, pd.StringDtype)}
+    return data[list(columns.features)].astype(kinds)
 
 
 def confirmed(outcome: Outcome, expected: tuple[Binding, ...]) -> Outcome:

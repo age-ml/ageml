@@ -247,12 +247,23 @@ class Inputs(ColumnRoles):
     task: Task | Family | None = None
 
 
+class Question(Record):
+    """Something to find out about a dataset. More than one option means that it is in doubt."""
+
+    path: str  # `task`, or `columns.` and a name
+    options: tuple[str, ...] = Field(min_length=1)
+    reason: str  # the evidence, without values
+    guess: str | None  # taken when nobody answers; without one, somebody must
+
+
 class Decision(Record):
     """Something inferred from a dataset, and why."""
 
     path: str
     answer: str
     reason: str
+    source: Literal["rule", "guess", "user"] = "rule"
+    alternative: str | None = None  # what a guess could have been
 
 
 class BoundSpecification(Specification):
