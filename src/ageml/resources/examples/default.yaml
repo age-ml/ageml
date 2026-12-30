@@ -30,6 +30,8 @@ pipeline:
   - parallel:
       numeric: [numeric-imputation, scaling]
       categorical: [categorical-imputation, encoding]
+      datetime: date-reading
+      text: text-reading
   - choice: [classification, regression, clustering]
 steps:
   numeric-imputation:
@@ -49,6 +51,12 @@ steps:
     candidates:
       one_hot_encoder@1: {min_frequency: [null, 5]}
       ordinal_encoder@1: {}
+  date-reading:
+    candidates:
+      date_features@1: {cyclical: [false, true]}
+  text-reading:
+    candidates:
+      text_features@1: {n_components: [10, 50], analyzer: [word, char_wb]}
   classification:
     candidates:
       logistic_regression@1: {alpha: {low: 0.001, high: 100.0, log: true}, max_iter: [1000]}

@@ -3,10 +3,20 @@
 import hashlib
 import json
 import re
-from collections.abc import Iterator
-from typing import Annotated, Literal
+from collections.abc import Iterator, Mapping
+from types import MappingProxyType
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    WrapSerializer,
+    model_validator,
+)
 
 from ageml import defaults
 
@@ -16,7 +26,7 @@ type Value = bool | int | float | str | tuple[Value, ...] | None
 type Task = Literal["classification", "regression", "clustering"]
 type Family = Literal["prediction", "structure"]
 type Label = bool | int | float | str
-type ColumnKind = Literal["numeric", "categorical"]
+type ColumnKind = Literal["numeric", "categorical", "datetime", "text"]
 
 
 UNITS = {"ms": 0.001, "s": 1, "m": 60, "h": 3600, "d": 86400}
@@ -152,10 +162,36 @@ class PipelinePlan(Record):
             yield from node.walk()
 
 
+def _sorted[T](named: Mapping[Any, T]) -> Mapping[Any, T]:
+    return MappingProxyType(dict(sorted(named.items())))
+
+
+def _plain(named: Mapping[Any, Any], serialize: SerializerFunctionWrapHandler) -> Any:
+    return serialize(dict(named))
+
+
+# Sorted, so that the order in which a document names things cannot change a run.
+def _distinct_levels(levels: tuple[str, ...]) -> tuple[str, ...]:
+    if len(set(levels)) < len(levels):
+        raise ValueError("a level is repeated")
+    return levels
+
+
+type Named[T] = KeyedBy[str, T]
+type KeyedBy[K, T] = Annotated[Mapping[K, T], AfterValidator(_sorted), WrapSerializer(_plain)]
+
+
+# The levels of an ordered category, from the lowest.
+type Order = Annotated[tuple[str, ...], Field(min_length=2), AfterValidator(_distinct_levels)]
+
+
 class ColumnRoles(Record):
     target: str | None = None  # clustering has none
     numeric: tuple[str, ...] = ()
     categorical: tuple[str, ...] = ()
+    ordinal: Named[Order] = Field(default_factory=dict, validate_default=True)
+    datetime: tuple[str, ...] = ()
+    text: tuple[str, ...] = ()
     ignored: tuple[str, ...] = ()
     group: str | None = None
     time: str | None = None
@@ -164,7 +200,12 @@ class ColumnRoles(Record):
 
     @property
     def features(self) -> tuple[str, ...]:
-        return self.numeric + self.categorical
+        return (*self.numeric, *self.categorical, *self.ordinal, *self.datetime, *self.text)
+
+    def of_kind(self, kind: ColumnKind) -> tuple[str, ...]:
+        """The features a pipeline receives as one kind; ordered categories arrive as ranks."""
+        named: tuple[str, ...] = getattr(self, kind)
+        return (*named, *self.ordinal) if kind == "numeric" else named
 
 
 class DatasetSnapshot(Record):

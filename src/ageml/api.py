@@ -82,7 +82,8 @@ def read_csv(path: Path, columns: ColumnRoles | None = None) -> pd.DataFrame:
         for name in text.columns
         if name not in columns.numeric and text[name].str.fullmatch(r"0\d+", na=False).any()
     ]
-    kept = dict.fromkeys([*columns.categorical, *coded], "str")
+    textual = {*columns.features, *coded} - {*columns.numeric}
+    kept = dict.fromkeys(sorted(textual & {*text.columns}), "str")
     return pd.read_csv(path, dtype=kept, na_values=UNKNOWN, low_memory=False)
 
 

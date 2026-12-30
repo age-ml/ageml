@@ -135,6 +135,27 @@ COMPONENTS = {
             missing="removes",
         ),
         Component(
+            "date_features@1",
+            "ageml.estimators.DateFeatures",
+            {"cyclical": bool},
+            accepts=frozenset({"datetime"}),
+            produces="numeric",
+            missing="removes",
+        ),
+        Component(
+            "text_features@1",
+            "ageml.estimators.TextFeatures",
+            {
+                "n_components": Positive,
+                "max_features": Positive | None,
+                "analyzer": Literal["word", "char_wb"],
+            },
+            accepts=frozenset({"text"}),
+            produces="numeric",
+            seed_parameter="random_state",
+            missing="removes",
+        ),
+        Component(
             "power_transformer@1",
             "sklearn.preprocessing.PowerTransformer",
             {"standardize": bool},

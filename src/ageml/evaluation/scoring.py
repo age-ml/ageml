@@ -33,6 +33,7 @@ from ageml.domain import (
     Success,
     Task,
 )
+from ageml.specification import as_features, day_first_by_name
 
 type Reference = pd.Series[Any] | pd.DataFrame  # what predictions are compared with
 
@@ -75,8 +76,13 @@ def reference(data: pd.DataFrame, columns: ColumnRoles, task: Task, split: Parti
         return data[str(columns.target)]
     development = list(split.development)
     parts = []
-    if columns.numeric:
-        numeric = data[list(columns.numeric)].astype(float)
+    data = as_features(data, columns, day_first_by_name(data, columns))
+    # Dates count as days, while text has no place in this space.
+    for name in columns.datetime:
+        data[name] = (data[name] - data[name].min()).dt.total_seconds() / 86400
+    names = [*columns.of_kind("numeric"), *columns.datetime]
+    if names:
+        numeric = data[names].astype(float)
         imputer = SimpleImputer(strategy="median", keep_empty_features=True)
         filled = imputer.fit(numeric.iloc[development]).transform(numeric)
         known = filled[development]
@@ -84,13 +90,15 @@ def reference(data: pd.DataFrame, columns: ColumnRoles, task: Task, split: Parti
         # A constant column can still have a spread of rounding errors.
         spread[spread < 1e-12 * np.abs(known).max(axis=0, initial=1)] = 1
         scaled = (filled - known.mean(axis=0)) / spread
-        parts.append(pd.DataFrame(scaled, data.index, columns.numeric))
+        parts.append(pd.DataFrame(scaled, data.index, names))
     for name in columns.categorical:
         values = data[name].astype(object).where(data[name].notna(), None)
         levels = values.iloc[development].drop_duplicates()
         for level in levels:
             same = values.isna() if level is None else values == level
             parts.append((same.astype(float) / np.sqrt(2)).rename(f"{name}={level}").to_frame())
+    if not parts:
+        raise ValueError("clusters of text alone cannot be compared; add columns of other kinds")
     return pd.concat(parts, axis=1)
 
 

@@ -1,7 +1,6 @@
 """The records a specification consists of."""
 
 from collections.abc import Iterator, Mapping
-from types import MappingProxyType
 from typing import Annotated, Any, Literal
 
 from pydantic import (
@@ -11,9 +10,7 @@ from pydantic import (
     Discriminator,
     Field,
     PlainSerializer,
-    SerializerFunctionWrapHandler,
     Tag,
-    WrapSerializer,
     model_validator,
 )
 
@@ -25,6 +22,8 @@ from ageml.domain import (
     EvaluationPlan,
     EvaluationPolicy,
     Family,
+    KeyedBy,
+    Named,
     Range,
     Record,
     Task,
@@ -56,18 +55,6 @@ type DomainSpec = Annotated[
         json_schema_input_type=tuple[Value, ...] | Range,
     ),
 ]
-
-
-def _sorted[T](named: Mapping[str, T]) -> Mapping[str, T]:
-    return MappingProxyType(dict(sorted(named.items())))
-
-
-def _plain(named: Mapping[str, Any], serialize: SerializerFunctionWrapHandler) -> Any:
-    return serialize(dict(named))
-
-
-# Sorted, so that the order in which a document names things cannot change a run.
-type Named[T] = Annotated[Mapping[str, T], AfterValidator(_sorted), WrapSerializer(_plain)]
 
 
 def _canonical(names: Mapping[Any, Any], full: Mapping[str, str], what: str) -> dict[Any, Any]:
@@ -126,9 +113,7 @@ class Block(Record):
 
     optional: bool = False  # all of it or nothing
     sequence: tuple[Part, ...] | None = Field(default=None, min_length=1)
-    parallel: (
-        Annotated[Mapping[ColumnKind, Part], AfterValidator(_sorted), WrapSerializer(_plain)] | None
-    ) = Field(default=None, min_length=1)
+    parallel: KeyedBy[ColumnKind, Part] | None = Field(default=None, min_length=1)
     choice: tuple[Part, ...] | None = Field(default=None, min_length=1)
 
     @model_validator(mode="after")

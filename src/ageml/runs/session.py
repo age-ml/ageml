@@ -9,7 +9,6 @@ import pandas as pd
 from ageml.components import METRICS
 from ageml.domain import (
     Binding,
-    ColumnRoles,
     Failure,
     FoldResult,
     Outcome,
@@ -23,6 +22,7 @@ from ageml.llm import Broker
 from ageml.runs.events import Event, EventKind, Observer, notify
 from ageml.runs.reports import Request
 from ageml.runs.store import RunStore
+from ageml.specification import as_features, day_first_by_name
 
 UNTRUSTED = "source that no one reviewed runs only in a container; pass a backend or image"
 
@@ -63,11 +63,13 @@ class Session:
     ) -> "Session":
         # Positions identify rows, whatever index labels the caller used.
         positional = data.reset_index(drop=True)
+        columns = request.columns
+        features = as_features(positional, columns, day_first_by_name(positional, columns))
         return cls(
             store=store,
             request=request,
             partition=partition,
-            features=features_of(positional, request.columns),
+            features=features,
             target=reference(positional, request.columns, request.task, partition),
             backend=backend,
             cancel=controls.cancel,
@@ -97,22 +99,6 @@ class Session:
             return outcome
         metric, classes = self.request.evaluation.metric, self.partition.classes
         return judge_output(metric, self.target, rows, classes, outcome, role)
-
-
-def features_of(data: pd.DataFrame, columns: ColumnRoles) -> pd.DataFrame:
-    """The feature columns, with categories as text: imputers refuse booleans and mixed fills.
-
-    A whole number has one text, since a missing value nearby turns 1 into 1.0.
-    """
-
-    def text(value: object) -> str:
-        whole = isinstance(value, float) and value.is_integer()
-        return str(int(value)) if whole else str(value)  # type: ignore[call-overload]
-
-    features = data[list(columns.features)]
-    other = [n for n in columns.categorical if not isinstance(data[n].dtype, pd.StringDtype)]
-    texts = {n: data[n].astype(object).map(text, na_action="ignore").astype("str") for n in other}
-    return features.assign(**texts)
 
 
 def confirmed(outcome: Outcome, expected: tuple[Binding, ...]) -> Outcome:

@@ -86,6 +86,15 @@ def last_steps(node: Node) -> tuple[Node, ...]:
     return tuple(step for part in ends for step in last_steps(part))
 
 
+def taken(spec: Specification) -> frozenset[ColumnKind]:
+    """The kinds of columns its pipelines have a place for."""
+    whole = structure(spec)
+    if kinds := {kind for node in whole.walk() for kind in node.kinds}:
+        return frozenset(kinds)
+    first = [component(use) for step in whole.steps[:1] for use in step.candidates]
+    return frozenset(kind for item in first for kind in item.accepts)
+
+
 def tasks(spec: Specification) -> tuple[Task, ...]:
     """The tasks its models can perform and its metric, if it names one, can measure."""
     models = {component(u).estimates for s in last_steps(structure(spec)) for u in s.candidates}
@@ -166,7 +175,7 @@ class _Reduction:
     def _parallel(self, parts: Mapping[ColumnKind, Part]) -> dict[ColumnKind, Part]:
         left = {}
         for kind, part in parts.items():
-            if not getattr(self.spec.columns, kind):
+            if not self.spec.columns.of_kind(kind):
                 for name in _names((part,), self.spec.blocks):
                     if name in self.spec.steps:
                         self.ignored[name] = f"there are no {kind} columns"

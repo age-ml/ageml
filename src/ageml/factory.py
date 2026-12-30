@@ -27,4 +27,4 @@ class BuildContext:
         """Approved feature names of one kind, in declaration order."""
         if self._columns is None:
             raise ValueError("this context declares no column roles")
-        return list(getattr(self._columns, kind))
+        return list(self._columns.of_kind(kind))

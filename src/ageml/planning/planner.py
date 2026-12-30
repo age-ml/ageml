@@ -58,10 +58,10 @@ def profile(spec: BoundSpecification, development: pd.DataFrame) -> DataProfile:
         shares = development[columns.target].value_counts(normalize=True)
     return DataProfile(
         rows=len(development),
-        numeric_features=len(columns.numeric),
+        numeric_features=len(columns.of_kind("numeric")),
         categorical_features=len(columns.categorical),
         columns_with_missing=int(features.isna().any().sum()),
-        numeric_with_missing=int(features[list(columns.numeric)].isna().any().sum()),
+        numeric_with_missing=int(features[list(columns.of_kind("numeric"))].isna().any().sum()),
         max_categories=max((int(features[n].nunique()) for n in columns.categorical), default=0),
         classes=None if shares is None else len(shares),
         minority_fraction=None if shares is None else float(shares.min()),

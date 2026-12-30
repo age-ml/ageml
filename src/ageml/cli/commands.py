@@ -70,6 +70,8 @@ class Invocation(NamedTuple):
 
         arguments = vars(self.arguments)
         given = {name: arguments[name] for name in Inputs.model_fields if arguments.get(name)}
+        if "ordinal" in given:
+            given["ordinal"] = dict(given["ordinal"])
         if self.arguments.dataset is None:
             return Inputs(**given)
         saved = load_inputs(self.arguments.dataset)
@@ -79,7 +81,10 @@ class Invocation(NamedTuple):
             merged["task"] = None  # that of another target
         for name in Inputs.model_fields.keys() - {"task"}:
             value = getattr(saved, name)
-            if isinstance(value, tuple):
+            if name == "ordinal":
+                orders = {column: order for column, order in value.items() if column not in named}
+                merged[name] = orders | given.get(name, {})
+            elif isinstance(value, tuple):
                 kept = tuple(item for item in value if item not in named)
                 merged[name] = kept + given.get(name, ())
             else:

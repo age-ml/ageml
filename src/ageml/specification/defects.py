@@ -3,7 +3,7 @@
 from collections import Counter
 from collections.abc import Generator, Iterator, Mapping
 from importlib.util import find_spec
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, get_args
 
 from ageml.components import METRICS, canonical_value, component, supports
 from ageml.domain import (
@@ -26,12 +26,14 @@ from ageml.specification.structure import (
     suits,
     tasks,
 )
+from ageml.specification.values import as_dates, as_text, day_first
 
 if TYPE_CHECKING:
     import pandas as pd
 
 # `data` and `semantic` are conditions, the others name what AGE-ML adds to a pipeline.
-RESERVED = ("any", "categorical", "columns", "data", "numeric", "semantic")
+RESERVED = ("any", "columns", "data", "semantic", *get_args(ColumnKind.__value__))
+LISTED = ("numeric", "categorical", "ordinal", "datetime", "text", "ignored")
 
 
 class Issue(Record):
@@ -204,11 +206,7 @@ def _role_defects(pipeline: Node) -> Iterator[Issue]:
 
 
 def _flow_defects(pipeline: Node, columns: ColumnRoles, task: Task) -> Iterator[Issue]:
-    kinds: set[ColumnKind] = set()
-    if columns.numeric:
-        kinds.add("numeric")
-    if columns.categorical:
-        kinds.add("categorical")
+    kinds = {kind for kind in get_args(ColumnKind.__value__) if columns.of_kind(kind)}
     yield from _flow(pipeline, kinds, task, first=True, last=True)
 
 
@@ -329,7 +327,7 @@ def _column_defects(columns: ColumnRoles) -> Iterator[Issue]:
         name = getattr(columns, role)
         if name is not None and owners.setdefault(name, role) != role:
             yield Issue(path=f"columns.{role}", message=f"{name!r} is already {owners[name]}")
-    for role in ("numeric", "categorical", "ignored"):
+    for role in LISTED:
         for index, name in enumerate(getattr(columns, role)):
             if name in owners:
                 message = f"{name!r} is already declared as {owners[name]}"
@@ -368,7 +366,7 @@ def data_defects(task: Task, columns: ColumnRoles, data: "pd.DataFrame") -> Iter
         if getattr(columns, role):
             yield Issue(path=f"columns.{role}", message="this role is not supported yet")
     located = {} if columns.target is None else {"columns.target": columns.target}
-    for role in ("numeric", "categorical", "ignored"):
+    for role in LISTED:
         located |= {f"columns.{role}.{i}": n for i, n in enumerate(getattr(columns, role))}
     for role in ("group", "time", "sample_weight"):
         if name := getattr(columns, role):
@@ -385,6 +383,15 @@ def data_defects(task: Task, columns: ColumnRoles, data: "pd.DataFrame") -> Iter
             yield Issue(path=path, message=f"column {name!r} is not in the data")
         elif path.startswith("columns.numeric") and not is_numeric(data[name]):
             yield Issue(path=path, message=f"column {name!r} is not numeric")
+        elif path.startswith("columns.datetime"):
+            try:
+                as_dates(data[name], day_first(data[name]))
+            except ValueError as error:
+                yield Issue(path=path, message=f"column {name!r}: {error}")
+        elif path.startswith("columns.ordinal"):
+            levels = as_text(data[name]).dropna().unique()
+            if extra := sorted(set(levels) - {*columns.ordinal[name]})[:5]:
+                yield Issue(path=path, message=f"values outside its order: {', '.join(extra)}")
     if columns.target is not None and columns.target in present:
         target = data[columns.target]
         if target.isna().any():

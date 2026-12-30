@@ -2,11 +2,11 @@
 
 import json
 from collections.abc import Iterator
-from typing import Literal
+from typing import Literal, get_args
 
 from pydantic import Field, ValidationError
 
-from ageml.domain import DataProfile, Record
+from ageml.domain import ColumnKind, DataProfile, Record
 from ageml.llm import LLM, Ask, LLMFailure, prompted
 from ageml.planning.rules import data_holds
 from ageml.resources import FILE_JUDGMENT_PROMPT
@@ -52,8 +52,11 @@ def describe(spec: BoundSpecification, facts: DataProfile) -> str:
     shown = {
         "task": spec.task,
         "target column": spec.columns.target,
-        "numeric feature columns": spec.columns.numeric,
-        "categorical feature columns": spec.columns.categorical,
+        **{
+            f"{kind} feature columns": names
+            for kind in get_args(ColumnKind.__value__)
+            if (names := spec.columns.of_kind(kind)) or kind in ("numeric", "categorical")
+        },
         "development rows": facts.model_dump(mode="json"),
     }
     return json.dumps(shown, indent=1)

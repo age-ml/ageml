@@ -15,11 +15,16 @@ from ageml.domain import (
     SelectionRecord,
 )
 from ageml.execution import Backend, Job, LocalBackend
-from ageml.runs.lifecycle import environment, recorded_libraries
+from ageml.runs.lifecycle import environment, recorded_libraries, retained_data
 from ageml.runs.reports import FILE_REPEATS, Request
-from ageml.runs.session import features_of
 from ageml.runs.store import RunStore
-from ageml.specification import Issue, SpecificationError, is_numeric
+from ageml.specification import (
+    Issue,
+    SpecificationError,
+    as_features,
+    day_first_by_name,
+    is_numeric,
+)
 
 PREDICTION = "prediction"
 
@@ -45,7 +50,12 @@ def predict(directory: Path, data: pd.DataFrame, backend: Backend | None) -> pd.
         raise SpecificationError(issues)
     probabilities = request.task == "classification" and _probabilistic(store)
     job = Job(mode="predict", source="", bindings=(), columns=columns, probabilities=probabilities)
-    rows = features_of(data.reset_index(drop=True), columns)
+    # As in training, since a few new rows may not tell the day from the month.
+    order = day_first_by_name(retained_data(store), columns) if columns.datetime else {}
+    try:
+        rows = as_features(data.reset_index(drop=True), columns, order)
+    except ValueError as error:
+        raise ValueError(f"a date column cannot be read: {error}") from error
     rows = rows.astype(dict.fromkeys(columns.numeric, float))  # even a column without values
     with tempfile.TemporaryDirectory(prefix="ageml-") as folder:
         workspace = Path(folder)

@@ -72,12 +72,23 @@ evidence allows two answers, AGE-ML asks, or takes the first one as its guess:
 | | Digits kept as text, for their leading zeros | `categorical` or `numeric` |
 | Left out (`--ignored`) | Consecutive whole numbers, one per row | `ignored`, as a row number |
 | | Whole numbers without repetitions in a column named like `customer_id` | `ignored`, as an identifier |
-| | Dates | `ignored` or `time` |
-| | Text that is mostly distinct, such as names and comments | `ignored`, or `categorical` if some repeats |
+| | Dates | `datetime` or `time` |
+| | Dates such as `01/02/2024`, if no row tells the day from the month | `ignored` |
+| | Text that is mostly distinct, of five words or more | `text` or `ignored` |
+| | Categories that pandas orders | `ordinal` |
+| | Other text that is mostly distinct, such as names | `ignored`, or `categorical` if some repeats |
 | How to split (`--group`, `--time`) | Repeated values in a column named like `customer_id` | Its kind, or `group` |
 
 A cell with only `?` is a missing value, as an empty one is. Pipelines receive categories as text,
 whatever their type in the data: `1` and `1.0` are both `1`.
+
+Dates and text are used only if the specification has a [place](#pipeline) for them, as the default
+one has; otherwise they are ignored.
+
+**Ordered categories.** No value reveals that S < M < L, so give the order, from the lowest:
+`--ordinal size=S,M,L`, once per column, or `ordinal: {size: [S, M, L]}` in a dataset file. The
+column then arrives in pipelines as a number, its rank. A value outside the order is an error in
+training, and missing in later predictions.
 
 Check the answers all the same: a code such as `40126` looks like any quantity, so nothing asks
 about it; declare it with `--categorical`. `--task` also takes a family, `prediction` or
@@ -124,7 +135,7 @@ and columns that neither mentions are inferred. From Python, `inspect` takes a f
 
 `--group` keeps the rows of a group on one side of every split, and `--time` trains on the past and
 tests on the future. AGE-ML may ask about them but never guesses them, and forgetting one can
-inflate scores. Dates written as text are ordered as dates; if day and month cannot be told apart,
+inflate scores. Dates written as text are read as dates; if day and month cannot be told apart,
 they are refused.
 
 `sample_weight` and `sensitive` exist in `Inputs`, but data using them is refused until they have an
@@ -156,7 +167,9 @@ combines steps, and each part of it is the name of a step or block, or one of th
 | `{choice: [a, b]}` | Exactly one of `a` and `b` |
 
 Forms nest freely, with three limits: the pipeline ends with a model, only its first part can split
-the columns, and each name is used once. A kind of columns that no part takes is an error. To have
+the columns, and each name is used once. The kinds are `numeric`, `categorical`,
+`datetime` and `text`; one that no part takes is an error, or ignored if it was inferred as dates or
+text. To have
 the columns of one kind pass unchanged, give them an optional step.
 
 Steps are mandatory unless they say `optional: true`. So can a block: it is then kept or left out as
@@ -222,11 +235,18 @@ ageml candidates show pca                # the latest version; pca@1 for that on
 | `categorical_imputer@1` | categorical | removes | `strategy` (`most_frequent` if undeclared) |
 | `one_hot_encoder@1` | categorical to numeric | removes | `min_frequency` |
 | `ordinal_encoder@1` | categorical to numeric | removes | none |
+| `date_features@1` | datetime to numeric | removes | `cyclical` |
+| `text_features@1` | text to numeric | removes | `n_components`, `max_features`, `analyzer` |
 | `power_transformer@1` | numeric | keeps | `standardize` |
 | `k_bins_discretizer@1` | numeric | rejects | `n_bins`, `encode` (`ordinal` if undeclared), `strategy` |
 | `binarizer@1` | numeric | rejects | `threshold` |
 | `select_k_best_classification@1`, `select_k_best_regression@1` | numeric | rejects | `k` |
 | `pca@1` | numeric | rejects | `n_components` (a count, or a share of the variance), `whiten` |
+
+`date_features@1` describes each date with the time elapsed, as a share of the span seen in
+training, and its place in the year, month, week and day; `cyclical: [true]` puts these on circles,
+where December is next to January. `text_features@1` weighs words (TF-IDF) and compresses them to
+`n_components` numbers per column. The results of both are small enough to need no scaling.
 
 | Sampler, classification only | Missing values | Parameters |
 |---|---|---|

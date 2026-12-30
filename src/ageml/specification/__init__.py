@@ -28,8 +28,19 @@ from ageml.specification.records import (
     Step,
 )
 from ageml.specification.structure import Node, applicable, structure
+from ageml.specification.values import (
+    ISO,
+    YEAR_LAST,
+    as_dates,
+    as_features,
+    as_text,
+    day_first,
+    day_first_by_name,
+)
 
 __all__ = [
+    "ISO",
+    "YEAR_LAST",
     "Block",
     "BoundSpecification",
     "Bounds",
@@ -52,8 +63,13 @@ __all__ = [
     "SpecificationError",
     "Step",
     "applicable",
+    "as_dates",
+    "as_features",
+    "as_text",
     "bind",
     "data_defects",
+    "day_first",
+    "day_first_by_name",
     "dump_inputs",
     "dump_specification",
     "infer",

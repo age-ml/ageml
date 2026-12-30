@@ -118,15 +118,31 @@ def _add_inputs(command: argparse.ArgumentParser) -> None:
     for role, meaning in (
         ("numeric", "quantities"),
         ("categorical", "categories, such as codes written as numbers"),
+        ("datetime", "dates"),
+        ("text", "sentences"),
         ("ignored", "columns to leave out"),
     ):
         group.add_argument(f"--{role}", metavar="COLUMN,...", type=_names, default=(), help=meaning)
+    group.add_argument(
+        "--ordinal",
+        metavar="COLUMN=LOW,...,HIGH",
+        type=_order,
+        action="append",
+        help="ordered categories from the lowest, such as size=S,M,L; repeat it for more columns",
+    )
     group.add_argument("--group", metavar="COLUMN", help="rows of one group stay on one side")
     group.add_argument("--time", metavar="COLUMN", help="train on the past, test on the future")
 
 
 def _names(text: str) -> tuple[str, ...]:
     return tuple(name.strip() for name in text.split(",") if name.strip())
+
+
+def _order(text: str) -> tuple[str, tuple[str, ...]]:
+    name, found, levels = text.rpartition("=")
+    if not (found and name):
+        raise argparse.ArgumentTypeError(f"expected COLUMN=LOW,...,HIGH, not {text!r}")
+    return name.strip(), _names(levels)
 
 
 def _add_settings(command: argparse.ArgumentParser, settings: Iterable[Setting]) -> None:

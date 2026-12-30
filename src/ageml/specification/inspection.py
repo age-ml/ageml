@@ -5,7 +5,7 @@ from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, cast
 
 from ageml.components import TASKS
-from ageml.domain import ColumnRoles, Task
+from ageml.domain import ColumnKind, ColumnRoles, Task
 from ageml.specification.binding import bind
 from ageml.specification.defects import Issue, SpecificationError, is_numeric
 from ageml.specification.records import (
@@ -15,12 +15,14 @@ from ageml.specification.records import (
     Question,
     Specification,
 )
-from ageml.specification.structure import tasks
+from ageml.specification.structure import taken, tasks
+from ageml.specification.values import as_dates, as_text, day_first
 
 if TYPE_CHECKING:
     import pandas as pd
 
 FEW_VALUES = 20  # below, distinct values say nothing about a column
+SENTENCE = 5  # words from which text is worth reading; names have fewer
 MANY_NUMBERS = 30  # more distinct whole numbers are quantities, fewer may be codes
 DATE = r"(\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{4})([T ].*)?"
 
@@ -54,7 +56,10 @@ def infer(
     single = (inputs.target, inputs.group, inputs.time, inputs.sample_weight)
     declared = {*single, *inputs.sensitive, *inputs.features, *inputs.ignored}
     splits = inputs.group is None and inputs.time is None  # else how to split is settled
-    found = [_role(data[name], splits=splits) for name in names if name not in declared]
+    kinds = taken(spec)
+    left = [name for name in names if name not in declared]
+    orders = {name: order for name in left if (order := _order(data[name])) is not None}
+    found = [_role(data[name], splits, kinds) for name in left if name not in orders]
     named = _task(spec, data, inputs)
     if isinstance(named, Question):
         found.insert(0, named)
@@ -71,6 +76,10 @@ def infer(
         else:
             raise _defect(item.path, "another column already says how to split the rows")
     task = cast("Task", named)  # a question about it was answered, or refused
+    roles["ordinal"] = {**inputs.ordinal, **orders}
+    for name in orders:
+        reason = "categories that the data orders"
+        decisions.append(Decision(path=f"columns.{name}", answer="ordinal", reason=reason))
     if spec.evaluation.metric is None:
         metric, reason = TASKS[task].metric, f"the default for {task}"
         decisions.append(Decision(path="evaluation.metric", answer=metric, reason=reason))
@@ -155,10 +164,21 @@ def _predicted(target: "pd.Series") -> Question:
     return _certain("task", "classification", f"{name} has values that are not numbers")
 
 
-def _role(column: "pd.Series", *, splits: bool) -> Question:
+def _order(column: "pd.Series") -> tuple[str, ...] | None:
+    """The levels of an ordered category of pandas; no file has them."""
+    import pandas as pd
+
+    if not isinstance(column.dtype, pd.CategoricalDtype) or not column.dtype.ordered:
+        return None
+    levels = as_text(pd.Series(column.dtype.categories, dtype=object))
+    return tuple(levels) if len(levels) > 1 else None
+
+
+def _role(column: "pd.Series", splits: bool, kinds: frozenset[ColumnKind]) -> Question:
     """How the pipeline sees a column. Dropping one is a last resort, for what models misuse.
 
-    `splits` tells whether a column can still say how to split the rows.
+    `splits` tells whether a column can still say how to split the rows, and `kinds` are those the
+    specification has a place for.
     """
     from pandas.api.types import (
         infer_dtype,
@@ -199,12 +219,19 @@ def _role(column: "pd.Series", *, splits: bool) -> Question:
         return certain("categorical", "true or false")
     text = values.astype("str")
     if is_datetime64_any_dtype(column) or text.str.fullmatch(DATE).all():
-        return doubtful("ignored", "time", "dates") if splits else certain("ignored", "dates")
+        try:
+            as_dates(column, day_first(column))
+        except ValueError:
+            return certain("ignored", "dates that are ambiguous or invalid")
+        guess = "datetime" if "datetime" in kinds else "ignored"
+        return doubtful(guess, "time", "dates") if splits else certain(guess, "dates")
     if grouping:
         return doubtful("categorical", "group", REPEATED)
     many = distinct > max(FEW_VALUES, len(values) / 2)
     if text.str.fullmatch(r"\d+").all():
         return doubtful("ignored" if many else "categorical", "numeric", "numbers kept as text")
+    if many and "text" in kinds and text.str.count(r"\w+").median() >= SENTENCE:
+        return doubtful("text", "ignored", "mostly distinct text of several words")
     if many:
         reason = "mostly distinct text, such as names or comments"
         if distinct == len(values):

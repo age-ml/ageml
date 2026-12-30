@@ -24,7 +24,15 @@ from ageml.domain import (
     Task,
     digest,
 )
-from ageml.specification import Issue, SpecificationError
+from ageml.specification import (
+    ISO,
+    YEAR_LAST,
+    Issue,
+    SpecificationError,
+    as_dates,
+    as_text,
+    day_first,
+)
 
 type Rows = Any  # a sorted integer array of row positions
 
@@ -86,22 +94,12 @@ def _instants(data: pd.DataFrame, name: str) -> Any:
     times = _complete(data, name, "time")
     if not pd.api.types.is_string_dtype(data[name]):
         return times
-    text = data[name].astype("str")
-    parts = text.str.extract(r"^(\d{1,2})[-/.](\d{1,2})[-/.]\d{4}\b")
-    if parts.notna().all(axis=None):
-        first, second = (parts[column].astype(int).max() > 12 for column in parts)
-        if first == second:
-            message = f"it is unclear whether {name!r} writes the day or the month first"
-            raise _defect("columns.time", f"{message}; write dates as YYYY-MM-DD")
-        day_first = bool(first)
-    elif text.str.match(r"\d{4}[-/.]\d{1,2}[-/.]\d{1,2}\b").all():
-        day_first = False
-    else:
+    if not as_text(data[name]).str.match(rf"{ISO}|{YEAR_LAST}").all():
         return times  # other text, such as 2024-Q1, in its own order
     try:
-        return pd.to_datetime(text, format="mixed", utc=True, dayfirst=day_first).to_numpy()
+        return as_dates(data[name], day_first(data[name])).to_numpy()
     except ValueError as error:
-        raise _defect("columns.time", f"column {name!r} has invalid dates: {error}") from error
+        raise _defect("columns.time", f"column {name!r}: {error}") from error
 
 
 def _by_row(labels: Any, stratify: bool, plan: EvaluationPlan) -> tuple[Rows, list[Any]]:
