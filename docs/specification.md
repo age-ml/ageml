@@ -270,7 +270,7 @@ seeds: {search: 0}
 budget: {trials: 40}
 ~~~
 
-Plans take turns to contribute one configuration, whatever the strategy, and no
+Plans take turns to contribute one configuration, equally unless told otherwise, and no
 configuration is proposed twice. A plan whose finite space is covered leaves the others to
 continue.
 
@@ -282,7 +282,13 @@ continue.
 
 `tpe` proposes `batch` configurations at a time and waits for all of them before learning.
 Small batches learn sooner; batches smaller than `execution.workers` can leave workers idle.
-`batch` does not affect the other strategies.
+`batch` does not affect the other strategies, unless turns are adaptive.
+
+With `turns: adaptive`, under any strategy, plans that score well get more turns. Each plan is
+tried once; then turns are shared in proportion to 1, 1/2, 1/3 and so on, from the plan with the
+best validation score down. No plan is given up, places are updated after every `batch`, and a plan
+that only failed comes last. This needs `budget.trials` well above `budget.plans`: with one trial
+for each plan it changes nothing. The default, `equal`, gives every plan as many turns.
 
 With template source, the same specification, data and library versions propose the same
 configurations whatever the number of workers, as long as fits give the same scores and
@@ -292,7 +298,7 @@ proposals.
 ### Prioritizing plans
 
 ~~~yaml
-search: {strategy: random, prioritizer: llm, shortlist: 5, exploration: 0.25}
+search: {strategy: random, prioritizer: llm, exploration: 0.25}
 llm: {model: gemma4:31b, thinking: false}
 ~~~
 
@@ -301,8 +307,8 @@ the steps where it matters, such as `model: [random_forest_classifier@1, ada_boo
 It sees the steps and their options, the metric, the names and roles of the feature and target
 columns, and aggregate facts about the development rows; never values, test rows or scores.
 
-The solver then proposes up to `shortlist` plans as if those preferences were constraints, and the
-rest of `budget.plans` without them. A preference that contradicts the constraints or a more
+The solver then proposes plans as if those preferences were constraints, and an `exploration` share
+of `budget.plans` without them; `shortlist` can limit the former further. A preference that contradicts the constraints or a more
 confident preference is ignored, and when too few plans follow them all the least confident is
 given up first. The shortlisted plans share the turns that would otherwise
 go to all; an `exploration` share of turns and of plans, which cannot be zero, does not depend on

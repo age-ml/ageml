@@ -58,12 +58,14 @@ class Execution(Record):
 
 
 class SearchPolicy(Record):
-    """How values are chosen. TPE learns only between batches, so its choices are repeatable."""
+    """How values are chosen. Learning happens only between batches, so choices are repeatable."""
 
     strategy: Literal["grid", "random", "tpe"] = defaults.SEARCH_STRATEGY
-    batch: int = Field(default=defaults.SEARCH_BATCH, ge=1)  # configurations per TPE batch
+    batch: int = Field(default=defaults.SEARCH_BATCH, ge=1)  # configurations between learning
+    turns: Literal["equal", "adaptive"] = defaults.TURNS  # adaptive: more for plans that score well
     prioritizer: Literal["none", "llm"] = defaults.PRIORITIZER  # who says what to try first
-    shortlist: int = Field(default=defaults.SHORTLIST, ge=1)  # preferred plans at most
+    # Preferred plans at most; none for as many as exploration allows.
+    shortlist: Annotated[int, Field(ge=1)] | None = defaults.SHORTLIST
     exploration: float = Field(
         default=defaults.EXPLORATION, gt=0, le=1
     )  # share of turns for all plans

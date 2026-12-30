@@ -30,8 +30,9 @@ REPEATS = 1
 # search
 SEARCH_STRATEGY: Final = "grid"
 SEARCH_BATCH = 4
+TURNS: Final = "equal"
 PRIORITIZER: Final = "none"  # plans take turns in their seeded order
-SHORTLIST = 5
+SHORTLIST = None  # as many plans as EXPLORATION leaves
 EXPLORATION = 0.25
 
 # execution

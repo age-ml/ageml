@@ -79,21 +79,26 @@ class Search:
             key, proposal = self.offered.popleft()
             if key not in self.scores:
                 return proposal
-        batch = self.policy.batch if self.policy.strategy == "tpe" else 1
+        adaptive = self.policy.turns == "adaptive"
+        learning = adaptive or self.policy.strategy == "tpe"
+        batch = self.policy.batch if learning else 1
         closed = len(self.history) - len(self.history) % batch
-        if batch > 1 and any(key not in self.scores for key, _ in self.history[:closed]):
+        if learning and any(key not in self.scores for key, _ in self.history[:closed]):
             return None
         counts = dict.fromkeys(self.plans, 0)
         for (name, _), _ in self.history:
             if name in counts:
                 counts[name] += 1
+        ranks = self._ranks(closed) if adaptive else dict.fromkeys(self.plans, 1)
+        # The least of these comes next, so turns are shared in proportion to 1 / rank.
+        used = {name: count * ranks[name] for name, count in counts.items()}
         exploring = self._exploring(len(self.history))
         order = sorted(  # stable: ties keep plan order
             counts,
             key=lambda name: (
-                (counts[name], name in self.shortlist)
+                (used[name], name in self.shortlist)
                 if exploring
-                else (name not in self.shortlist, counts[name])
+                else (name not in self.shortlist, used[name])
             ),
         )
         for name in order:
@@ -106,6 +111,15 @@ class Search:
                 return proposal
             del self.plans[name]  # its space is covered
         return None
+
+    def _ranks(self, closed: int) -> dict[str, int]:
+        """Place plans by their best score in closed batches; equal ones share a place."""
+        sign = 1 if self.greater_is_better else -1
+        best = dict.fromkeys(self.plans, -math.inf)  # also when nothing worked
+        for key, _ in self.history[:closed]:
+            if key[0] in best and (score := self.scores[key]) is not None:
+                best[key[0]] = max(best[key[0]], sign * score)
+        return {name: 1 + sum(s > mine for s in best.values()) for name, mine in best.items()}
 
     def _exploring(self, turn: int) -> bool:
         """Spread the exploration share evenly, by position alone, so that resuming agrees."""

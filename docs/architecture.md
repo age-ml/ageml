@@ -106,7 +106,8 @@ no longer have one. Failure is feedback and never a request for new source.
 `prioritization` asks a model which options to try first. `planning` adds them to the solver as
 assumptions while it samples the shortlist, then drops them, so a preference has no way to admit or
 exclude a plan. `Search` turns the shortlist into a schedule: a turn is exploration or not by its
-position alone, so the schedule needs no state either.
+position alone, so the schedule needs no state either. Adaptive turns rank plans by the scores of
+closed batches, which the record also holds.
 
 Search is per plan, and plans share the budget by turns. There is no asynchronous mode and no
 pruning, as no component exposes intermediate results yet.

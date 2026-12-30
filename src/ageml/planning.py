@@ -235,7 +235,8 @@ def enumerate_plans(
             status, conflicts = "unsatisfiable", solver.conflicting_rules()
         elif preferences:
             others = math.ceil(spec.budget.plans * spec.search.exploration)
-            size = min(spec.search.shortlist, max(1, spec.budget.plans - others))
+            room = max(1, spec.budget.plans - others)
+            size = min(spec.search.shortlist or room, room)
             # Its own generator leaves the other plans in their usual order.
             separate = random.Random(f"{spec.seeds.planning}/preferred")
             for wanted in itertools.islice(solver.preferred(preferences, separate), size):
