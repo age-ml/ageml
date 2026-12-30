@@ -48,10 +48,20 @@ def build_parser() -> argparse.ArgumentParser:
         _add_inputs(command)
     resume = commands.add_parser("resume", help="continue an interrupted run")
     finalize = commands.add_parser("finalize", help="refit and test the winner of a search")
+    predict = commands.add_parser("predict", help="predict new rows with the model of a run")
+    predict.add_argument("--data", type=Path, required=True, help="CSV file with new rows")
+    predict.add_argument("--output", type=Path, required=True, help="new CSV file to write")
+    predict.add_argument(
+        "--keep",
+        metavar="COLUMN,...",
+        type=_names,
+        default=(),
+        help="columns to copy to the output, such as an identifier",
+    )
     export = commands.add_parser("export", help="write a pipeline's source and plan for editing")
     revise = commands.add_parser("revise", help="derive a run, redoing only what a change affects")
     track = commands.add_parser("track", help="show a run in MLflow")
-    for command in (resume, finalize, export, revise, track):
+    for command in (resume, finalize, predict, export, revise, track):
         command.add_argument("directory", type=Path)
     export.add_argument("destination", type=Path)
     export.add_argument("--plan", help="fingerprint of the plan; the best one by default")
@@ -70,6 +80,7 @@ def build_parser() -> argparse.ArgumentParser:
     tracking = [machine[name] for name in ("home", "mlflow_uri", "mlflow_experiment")]
     for command in (resume, finalize, revise):
         _add_settings(command, [machine["image"], machine["track"], *tracking])
+    _add_settings(predict, [machine["image"]])
     _add_settings(track, tracking)
     return parser
 

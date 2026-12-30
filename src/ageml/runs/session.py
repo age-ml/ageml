@@ -67,7 +67,7 @@ class Session:
             store=store,
             request=request,
             partition=partition,
-            features=_features(positional, request.columns),
+            features=features_of(positional, request.columns),
             target=reference(positional, request.columns, request.task, partition),
             backend=backend,
             cancel=controls.cancel,
@@ -99,10 +99,20 @@ class Session:
         return judge_output(metric, self.target, rows, classes, outcome, role)
 
 
-def _features(data: pd.DataFrame, columns: ColumnRoles) -> pd.DataFrame:
-    """The feature columns, with categories as text: imputers refuse booleans and mixed fills."""
-    kinds = {n: "str" for n in columns.categorical if not isinstance(data[n].dtype, pd.StringDtype)}
-    return data[list(columns.features)].astype(kinds)
+def features_of(data: pd.DataFrame, columns: ColumnRoles) -> pd.DataFrame:
+    """The feature columns, with categories as text: imputers refuse booleans and mixed fills.
+
+    A whole number has one text, since a missing value nearby turns 1 into 1.0.
+    """
+
+    def text(value: object) -> str:
+        whole = isinstance(value, float) and value.is_integer()
+        return str(int(value)) if whole else str(value)  # type: ignore[call-overload]
+
+    features = data[list(columns.features)]
+    other = [n for n in columns.categorical if not isinstance(data[n].dtype, pd.StringDtype)]
+    texts = {n: data[n].astype(object).map(text, na_action="ignore").astype("str") for n in other}
+    return features.assign(**texts)
 
 
 def confirmed(outcome: Outcome, expected: tuple[Binding, ...]) -> Outcome:

@@ -5,6 +5,7 @@ from ageml.specification.defects import (
     Issue,
     SpecificationError,
     data_defects,
+    is_numeric,
     plan_defects,
     preflight,
 )
@@ -54,6 +55,7 @@ __all__ = [
     "data_defects",
     "dump_inputs",
     "infer",
+    "is_numeric",
     "load_inputs",
     "load_specification",
     "plan_defects",

@@ -67,6 +67,7 @@ ageml validate specification.yaml
 ageml plan --spec specification.yaml --data churn.csv --target churned
 ageml run --spec specification.yaml --data churn.csv --target churned
 ageml resume ~/.ageml/runs/RUN_ID
+ageml predict ~/.ageml/runs/RUN_ID --data new.csv --output predictions.csv
 ageml export ~/.ageml/runs/RUN_ID edit/
 ageml revise ~/.ageml/runs/RUN_ID --edit edit/ --image localhost/ageml-worker
 ~~~

@@ -243,6 +243,16 @@ def _finalize(invocation: Invocation) -> int:
     return output.run(api.finalize(directory, backend=backend, observer=invocation.observer()))
 
 
+def _predict(invocation: Invocation) -> int:
+    from ageml import api
+
+    arguments, backend = invocation.arguments, invocation.recorded_backend()
+    directory, file, output_file = arguments.directory, arguments.data, arguments.output
+    rows = api.predict_csv(directory, file, output_file, keep=arguments.keep, backend=backend)
+    print(f"predicted: {rows} rows in {output_file}")
+    return 0
+
+
 def _export(invocation: Invocation) -> int:
     from ageml import api
 
@@ -300,6 +310,7 @@ CONFIGURED: Mapping[str, Callable[[Invocation], int]] = {
     "run": _run,
     "resume": _resume,
     "finalize": _finalize,
+    "predict": _predict,
     "export": _export,
     "revise": _revise,
     "track": _track,

@@ -45,6 +45,8 @@ that `--dataset` takes.
 | `resume(directory)` | Continue an interrupted run in the same environment | `ageml resume` |
 | `resume_repeats(directory)` | Finish repeats that are incomplete or missing | `ageml resume` |
 | `finalize(directory)` | Refit and test the winner of a finished search, once | `ageml finalize` |
+| `predict(directory, data)` | [Predict](#predictions) new rows with the final model of a run | |
+| `predict_csv(directory, file, destination, keep=)` | The same for a CSV file of any size | `ageml predict` |
 | `load_run(directory)` | Recover the report of any run | |
 | `load_repeats(directory)` | Recover the reports of repeated runs | |
 | `export_run(directory, file)` | Write that report as JSON | |
@@ -65,6 +67,23 @@ Operations that execute work share these options:
   failures are logged and change nothing.
 - `cancel`: a `threading.Event`; setting it stops the run, which can then be resumed.
 - `finalize=False`: leave the test partition untouched.
+
+## Predictions
+
+~~~bash
+ageml predict ~/.ageml/runs/RUN_ID --data new.csv --output predictions.csv --keep customer
+~~~
+
+The output has one row per row of `new.csv`, in the same order: the columns to `--keep`, a
+`prediction` and, if the model provides them, a `probability of CLASS` for each class. The file is
+read in parts, so it can be larger than memory, and nothing is written if a part fails.
+
+- The model is the one that was tested. It was trained on all rows but the test ones, and it is
+  not trained again, since its score would then be that of another model.
+- New data needs every feature column of the training data. Other columns, target included, are
+  left out. A category never seen in training is encoded as unknown, without a warning.
+- The model needs the Python and library versions it was trained with and, for a run that used an
+  `--image`, the same image.
 
 ## Reports
 

@@ -22,6 +22,7 @@ from ageml.runs import (
     RunReport,
     RunStore,
     lifecycle,
+    prediction,
     read_run,
     repeats,
     revisions,
@@ -51,6 +52,8 @@ __all__ = [
     "load_repeats",
     "load_run",
     "plan",
+    "predict",
+    "predict_csv",
     "preview_revision",
     "read_csv",
     "repeat",
@@ -62,6 +65,7 @@ __all__ = [
 ]
 
 UNKNOWN = ["?", " ?"]  # what many published files write, besides what pandas recognizes
+PREDICTED_ROWS = 100_000  # at a time, so that a file need not fit in memory
 RUNS_DIR = runs_folder(Path(defaults.HOME))
 
 
@@ -240,6 +244,63 @@ def finalize(
 def load_run(directory: Path) -> RunReport:
     """Recover the committed evidence of a run using only its directory."""
     return read_run(Path(directory))
+
+
+def predict(directory: Path, data: pd.DataFrame, *, backend: Backend | None = None) -> pd.DataFrame:
+    """Predict new rows with the final model of a run, which is the one that was tested.
+
+    The answer has the index of `data`, a `prediction` and, if the model provides them, one
+    `probability of CLASS` for each class. A run that used an image needs the same one here.
+    """
+    return prediction.predict(Path(directory), data, backend)
+
+
+def predict_csv(
+    directory: Path,
+    file: Path,
+    destination: Path,
+    *,
+    keep: tuple[str, ...] = (),
+    backend: Backend | None = None,
+    rows: int = PREDICTED_ROWS,
+) -> int:
+    """Predict a CSV file of any size into a new one, and return its number of rows.
+
+    Rows keep their order. `keep` copies columns, such as an identifier, before the predictions.
+    """
+    file, destination = Path(file), Path(destination)
+    if destination.exists():
+        raise ValueError(f"{destination} already exists; name a new file")
+    columns = RunStore.open(Path(directory)).load("request", Request).columns
+    present = pd.read_csv(file, nrows=0).columns
+    if missing := [name for name in keep if name not in present]:
+        raise ValueError(f"{file} has no column {', '.join(missing)}")
+    wanted = {*columns.features, *keep}
+    texts = dict.fromkeys(wanted - set(columns.numeric), "str")
+    partial = destination.with_name(f".{destination.name}.partial")
+    done = 0
+    try:
+        with (
+            pd.read_csv(
+                file,
+                usecols=lambda name: name in wanted,
+                dtype=texts,
+                na_values=UNKNOWN,
+                chunksize=rows,
+            ) as chunks,
+            partial.open("w", encoding="utf-8", newline="") as stream,
+        ):
+            for chunk in chunks:
+                answer = predict(directory, chunk, backend=backend)
+                if clash := set(keep) & set(answer.columns):
+                    raise ValueError(f"cannot keep {', '.join(clash)}: a prediction has that name")
+                joined = pd.concat([chunk[list(keep)], answer], axis=1)
+                joined.to_csv(stream, index=False, header=done == 0)
+                done += len(chunk)
+        partial.rename(destination)
+    finally:
+        partial.unlink(missing_ok=True)
+    return done
 
 
 def export_run(directory: Path, file: Path) -> None:

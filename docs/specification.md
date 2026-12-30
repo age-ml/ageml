@@ -77,7 +77,7 @@ evidence allows two answers, AGE-ML asks, or takes the first one as its guess:
 | How to split (`--group`, `--time`) | Repeated values in a column named like `customer_id` | Its kind, or `group` |
 
 A cell with only `?` is a missing value, as an empty one is. Pipelines receive categories as text,
-whatever their type in the data.
+whatever their type in the data: `1` and `1.0` are both `1`.
 
 Check the answers all the same: a code such as `40126` looks like any quantity, so nothing asks
 about it; declare it with `--categorical`. `--task` also takes a family, `prediction` or
