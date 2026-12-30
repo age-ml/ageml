@@ -214,7 +214,7 @@ def test_a_run_records_what_was_inferred_and_repeats_without_inferring(tmp_path:
     bound = report.specification
     assert isinstance(bound, BoundSpecification)
     assert {d.path for d in bound.inferred} == {
-        *("task", "evaluation.metric", "columns.x", "columns.flag")
+        *("task", "evaluation.metric", "columns.x", "columns.flag", "assistance")
     }
     assert api.load_run(report.directory).specification == bound
     assert api.plan(data, bound) == report.planning

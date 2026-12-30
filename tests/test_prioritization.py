@@ -152,9 +152,10 @@ def test_exploration_cannot_be_switched_off(policy: dict[str, Any]) -> None:
         make_ranked(search=policy)
 
 
-def test_a_prioritizer_needs_a_model() -> None:
-    with pytest.raises(SpecificationError, match=r"llm\.model"):
-        make_ranked(llm=None)
+def test_without_a_model_plans_keep_their_seeded_order(numeric_frame: pd.DataFrame) -> None:
+    report = api.plan(numeric_frame, make_ranked(llm=None))
+    plain = api.plan(numeric_frame, make_ranked(search={"strategy": "random"}))
+    assert report.plans == plain.plans and report.advice is None and not report.shortlist
 
 
 def test_preferred_candidates_are_mandatory_for_the_shortlist_only(
@@ -303,7 +304,7 @@ def test_the_request_shares_the_budget(numeric_frame: pd.DataFrame) -> None:
     verdict = {"verdict": "does-not-apply", "confidence": 0.9, "evidence": "names"}
 
     def script(request: LLMRequest) -> Any:
-        return verdict if request.purpose == "judgment" else prefer(model=[TREE])
+        return {"r": verdict} if request.purpose == "judgment" else prefer(model=[TREE])
 
     spec = make_ranked(constraints={"r": rule}, budget={"plans": 6, "llm_requests": 1})
     report = api.plan(numeric_frame, spec, broker=ScriptedBroker(script))

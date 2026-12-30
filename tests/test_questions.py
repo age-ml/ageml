@@ -175,7 +175,9 @@ def test_answers_are_saved_once_and_reused(
     assert main(["run", *reuse]) == 0
     (directory,) = (tmp_path / "home" / "runs").iterdir()
     report = api.load_run(directory)
-    assert report.request.columns.model_dump() == saved.model_dump(exclude={"task"})
+    assert report.request.columns.model_dump() == saved.model_dump(
+        exclude={"task", "public", "private"}
+    )
     assert all(c.status == "complete" for c in report.configurations)
     assert main(["inspect", *reuse, "--save", str(file)]) == 2  # it may hold corrections
     assert "already exists" in capsys.readouterr().err

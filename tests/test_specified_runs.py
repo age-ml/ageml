@@ -69,7 +69,9 @@ def mixed(task: str) -> pd.DataFrame:
 def test_mixed_examples_run(task: str, tmp_path: Path) -> None:
     spec = load_bound(DIR_EXAMPLES / f"mixed-{task}.yaml", task=task)
     result = run(mixed(task), spec, runs_dir=tmp_path)
-    assert result.specification == spec
+    kept = set(type(spec).model_fields) - {"assisted", "inferred", "llm"}  # no model is there
+    assert result.specification is not None
+    assert result.specification.model_dump(include=kept) == spec.model_dump(include=kept)
     assert result.best is not None and result.best.score is not None
     assert np.isfinite(result.best.score)
     node_ids = {binding.key.node_id for binding in result.best.configuration.bindings}

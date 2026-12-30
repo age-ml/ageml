@@ -14,13 +14,14 @@ from sklearn.metrics import r2_score
 from threadpoolctl import threadpool_limits
 
 from ageml.api import run
+from ageml.assistance import profile
 from ageml.components import COLUMN_TRANSFORMER, COMPONENTS, canonical_value
 from ageml.components.registry import Component
 from ageml.domain import Binding, Choices, ColumnRoles, ParameterKey, PipelinePlan, PlanNode
 from ageml.execution.worker import build, observe
 from ageml.factory import BuildContext
 from ageml.pipelines import assign_seeds, render, validate_plan, verify
-from ageml.planning.planner import enumerate_plans, profile
+from ageml.planning.planner import enumerate_plans
 from ageml.resources import DIR_EXAMPLES, FILE_DEFAULT_SPECIFICATION
 from ageml.specification import applicable
 

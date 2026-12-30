@@ -212,7 +212,9 @@ def test_ollama_receives_every_setting(stub: Stub) -> None:
     body = stub.requests[0][2]
     assert body["options"] == {"temperature": 0.5, "seed": 3, "num_predict": 99}
     assert body["format"]["properties"] == SCHEMA["properties"]
-    assert "think" not in body  # left to the model
+    assert body["think"] is False  # minutes become seconds
+    ask(Broker(make_llm(stub, thinking=None)))
+    assert "think" not in stub.requests[1][2]  # left to the model
 
 
 def test_a_temperature_can_be_left_to_the_model(stub: Stub) -> None:

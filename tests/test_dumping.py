@@ -79,6 +79,8 @@ def test_an_export_loads_as_the_same_specification(
     reduced, _ = applicable(bound)
     same = set(type(exported).model_fields) - {"pipeline", "blocks"}  # a choice of one is that one
     assert dump_specification(again) == dump_specification(bound)
+    concrete = {n: s.model_copy(update={"automatic": {}}) for n, s in reduced.steps.items()}
+    reduced = reduced.model_copy(update={"steps": concrete})
     assert again.model_dump(include=same) == reduced.model_dump(include=same)
     if bound.llm is None:
         plans = [

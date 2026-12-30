@@ -23,6 +23,9 @@ class ScriptedBroker(Broker):
         self.script, self.requests = script, list[LLMRequest]()
         self.lock = threading.Lock()
 
+    def unavailable(self) -> str | None:
+        return None
+
     def _send(self, request: LLMRequest) -> Completion:
         with self.lock:
             self.requests.append(request)

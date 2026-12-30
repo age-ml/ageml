@@ -262,7 +262,7 @@ def test_llm_source_needs_isolation(numeric_frame: pd.DataFrame, tmp_path: Path)
 
 def test_generation_needs_provider_settings() -> None:
     with pytest.raises(SpecificationError, match="llm"):
-        make_specification(generation={"source": "llm"})
+        make_specification(generation={"source": "llm"}, llm=None)
 
 
 def test_a_broker_must_match_the_specification(numeric_frame: pd.DataFrame, tmp_path: Path) -> None:

@@ -50,12 +50,15 @@ def make_specification(
         "columns": {"target": "target", "numeric": ["signal", "noise"]},
         "evaluation": {"metric": "accuracy"},
         "seeds": {"estimator": seeds or [0]},
+        # Of all a model can do, only what a test asks for.
+        "assistance": {"columns": False, "values": "never", "ranges": False},
         "steps": {
             "imputer": {"candidates": {"simple_imputer@1": {}}},
             "model": {"candidates": {use: grid or {}}},
         },
         **sections,
     }
+    content["search"] = {"prioritizer": "none", **content.get("search", {})}
     content.setdefault("pipeline", list(content["steps"]))  # by default, one step after another
     stream = io.StringIO()
     YAML(typ="safe", pure=True).dump(content, stream)

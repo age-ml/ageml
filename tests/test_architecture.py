@@ -12,7 +12,7 @@ ROOT = Path(ageml.__file__).parent
 # From the inside out. A name may import those before it, never those after.
 LAYERS = (
     *("defaults", "resources", "domain", "factory", "estimators", "sampling", "components", "llm"),
-    *("specification", "pipelines", "planning", "search", "evaluation", "execution"),
+    *("specification", "assistance", "pipelines", "planning", "search", "evaluation", "execution"),
     *("runs", "tracking", "api", "cli", "__main__"),
 )
 FILES = sorted(file for file in ROOT.rglob("*.py") if file != ROOT / "__init__.py")
