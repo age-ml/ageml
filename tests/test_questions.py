@@ -226,16 +226,16 @@ def test_a_saved_file_says_what_was_guessed(doubtful: pd.DataFrame, tmp_path: Pa
 def test_a_real_terminal_is_asked_and_a_pipe_is_not(doubtful: pd.DataFrame, tmp_path: Path) -> None:
     import pty
 
-    data = tmp_path / "data.csv"
+    data, file = tmp_path / "data.csv", tmp_path / "inputs.yaml"
     doubtful[["x", "season", "y"]].to_csv(data, index=False)
     command = [sys.executable, "-m", "ageml", "inspect", "--data", str(data), "--target", "y"]
     ours, theirs = pty.openpty()
     os.write(ours, b"season\n")
-    subprocess.run(command, stdin=theirs, stdout=theirs, check=True, timeout=60)
+    asked = [*command, "--save", str(file)]
+    subprocess.run(asked, stdin=theirs, stdout=theirs, check=True, timeout=60)
     os.close(theirs)
-    shown = os.read(ours, 10_000).decode()
     os.close(ours)
-    assert "categorical: season" in shown
+    assert load_inputs(file).categorical == ("season",)
     piped = subprocess.run(command, capture_output=True, text=True, check=True, timeout=60)
     assert "numeric, or maybe categorical: season" in piped.stdout
     assert "columns guessed: 1" in piped.stderr
