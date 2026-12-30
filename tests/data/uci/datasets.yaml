@@ -1,6 +1,7 @@
 # Established datasets of the UCI Machine Learning Repository, and what AGE-ML must infer from them.
 # The kinds follow the types that UCI documents for each variable:
 #   categorical, ignored: inferred as such; every other column is a number
+#   datetime: dates
 #   coded: categories that UCI writes as numbers; they look like quantities, so AGE-ML
 #     asks, unless they have two values, for which both kinds are the same
 #   padded: numbers that UCI writes as 00202; they look like codes, so AGE-ML asks
@@ -94,7 +95,8 @@ bike-sharing:
   creators: Hadi Fanaee-T
   target: cnt
   task: regression
-  ignored: {instant: a row number, dteday: dates}
+  ignored: {instant: a row number}
+  datetime: [dteday]
   coded: [season, yr, mnth, holiday, weekday, workingday, weathersit]
 student-performance:
   uci: 320
@@ -227,7 +229,8 @@ occupancy:
   creators: Luis Candanedo
   target: Occupancy
   task: classification
-  ignored: {number: a row number, date: dates}
+  ignored: {number: a row number}
+  datetime: [date]
 seoul-bike:
   uci: 560
   doi: 10.24432/C5F62R

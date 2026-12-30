@@ -74,6 +74,12 @@ VALUES: dict[str, Values] = {
     },
     "one_hot_encoder@1": {"min_frequency": ([None, 1, 3], [0])},
     "ordinal_encoder@1": {},
+    "date_features@1": {"cyclical": ([True, False], [1])},
+    "text_features@1": {
+        "n_components": ([1, 20], [0]),
+        "max_features": ([None, 100], [0]),
+        "analyzer": (["word", "char_wb"], ["char"]),
+    },
     "power_transformer@1": {"standardize": ([True, False], [0])},
     "k_bins_discretizer@1": {
         "n_bins": ([2, 10], [1]),
@@ -156,7 +162,10 @@ def test_the_reference_documents_every_component() -> None:
 
 def fixture(item: Component, missing: bool = False) -> tuple[pd.DataFrame, pd.Series]:
     rng = np.random.default_rng(0)
-    if item.accepts == {"categorical"}:
+    if item.accepts == {"datetime"}:
+        days = pd.date_range("2024-01-01", periods=40)
+        data = pd.DataFrame({"a": days, "b": days[::-1]})
+    elif item.accepts <= {"categorical", "text"}:
         data = pd.DataFrame({c: rng.choice(["red", "green", "blue"], 40) for c in "ab"})
     else:
         data = pd.DataFrame(rng.normal(size=(40, 2)), columns=["a", "b"])

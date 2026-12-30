@@ -27,7 +27,7 @@ INPUTS = Inputs(target="y")
 GUESSES = {
     "columns.season": "numeric",
     "columns.zip": "categorical",
-    "columns.day": "ignored",
+    "columns.day": "datetime",
     "columns.patient_id": "numeric",
     "columns.name": "ignored",
 }
@@ -218,7 +218,7 @@ def test_a_saved_file_says_what_was_guessed(doubtful: pd.DataFrame, tmp_path: Pa
     doubtful.rename(columns={"season": odd}).to_csv(data, index=False)
     assert main(["inspect", "--data", str(data), "--target", "y", "--save", str(file)]) == 0
     text = file.read_text(encoding="utf-8")
-    assert "'day': ignored, or maybe time (dates)" in text
+    assert "'day': datetime, or maybe time (dates)" in text
     assert odd in load_inputs(file).numeric
 
 

@@ -59,7 +59,9 @@ def test_columns_have_their_documented_kinds(name: str) -> None:
     ignored = known.get("ignored", {})
     assert set(bound.columns.categorical) == {*known.get("categorical", ()), *padded}
     assert set(bound.columns.ignored) == set(ignored)
-    named = {known["target"], *bound.columns.categorical, *ignored}
+    dates = known.get("datetime", ())
+    assert set(bound.columns.datetime) == set(dates)
+    named = {known["target"], *bound.columns.categorical, *ignored, *dates}
     assert set(bound.columns.numeric) == set(data.columns) - named
     reasons = {d.path.removeprefix("columns."): d.reason for d in bound.inferred}
     assert all(reason in reasons[column] for column, reason in ignored.items())

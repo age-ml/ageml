@@ -335,5 +335,5 @@ def test_dates_that_could_be_read_in_two_ways_are_refused() -> None:
     data = pd.DataFrame({"x": range(24), "y": np.arange(24.0)})
     data["t"] = [f"{i % 12 + 1:02}/{i // 12 + 1:02}/2024" for i in range(24)]
     columns = ColumnRoles(target="y", numeric=("x",), time="t")
-    with pytest.raises(SpecificationError, match="day or the month first"):
+    with pytest.raises(SpecificationError, match="day or the month"):
         partition(data, columns, "regression", EvaluationPlan(metric="rmse"))
