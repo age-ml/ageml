@@ -10,12 +10,12 @@ from typing import Any
 from jinja2 import Environment, StrictUndefined
 from pydantic import Field
 
+from ageml.components import COLUMN_TRANSFORMER
 from ageml.domain import DataProfile, Record, digest
-from ageml.judgments import describe
 from ageml.llm import LLM, Ask, LLMFailure, LLMRequest
-from ageml.registry import COLUMN_TRANSFORMER
+from ageml.planning.judgments import describe
+from ageml.planning.rules import slots
 from ageml.resources import FILE_PREFERENCE_PROMPT
-from ageml.rules import slots
 from ageml.specification import Specification
 
 PROMPT_ID = "prefer@1"

@@ -15,7 +15,7 @@ from typing import Protocol
 from pydantic import ValidationError
 
 from ageml.domain import Failure, Outcome, Success
-from ageml.worker import FILE_MODEL, FILE_OUTCOME, OUTCOME, Job
+from ageml.execution.jobs import FILE_MODEL, FILE_OUTCOME, OUTCOME, Job
 
 __all__ = ["Backend", "ContainerBackend", "Failure", "LocalBackend", "Outcome", "Success"]
 
@@ -50,7 +50,7 @@ class LocalBackend:
         log = workspace / "worker.log"
         with log.open("wb") as stream:
             process = subprocess.Popen(
-                [sys.executable, "-I", "-m", "ageml.worker", str(workspace)],
+                [sys.executable, "-I", "-m", "ageml.execution.worker", str(workspace)],
                 cwd=workspace,
                 env=environment,
                 stdin=subprocess.DEVNULL,
@@ -127,7 +127,7 @@ class ContainerBackend:
                 for file in sorted(outputs)
             ),
             str(self.image),
-            *("python3", "-I", "-m", "ageml.worker", "/work"),
+            *("python3", "-I", "-m", "ageml.execution.worker", "/work"),
             cwd=workspace,  # conmon leaves an `oom` file in its current directory
         )
         try:

@@ -8,8 +8,14 @@ from typing import Any
 
 from pydantic import TypeAdapter
 
+from ageml.components.registry import (
+    COLUMN_TRANSFORMER,
+    COMPONENTS,
+    Component,
+    canonical_value,
+    latest,
+)
 from ageml.domain import Task
-from ageml.registry import COLUMN_TRANSFORMER, COMPONENTS, Component, canonical_value, latest
 
 
 def table(task: Task | None = None) -> Iterator[str]:

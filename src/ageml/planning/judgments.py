@@ -9,8 +9,8 @@ from pydantic import Field, ValidationError
 
 from ageml.domain import DataProfile, Record, digest
 from ageml.llm import LLM, Ask, LLMFailure, LLMRequest
+from ageml.planning.rules import data_holds
 from ageml.resources import FILE_JUDGMENT_PROMPT
-from ageml.rules import data_holds
 from ageml.specification import Rule, Specification
 
 PROMPT_ID = "judge@1"

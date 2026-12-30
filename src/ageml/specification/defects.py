@@ -1,31 +1,16 @@
-"""Strict loading and reference validation of versioned pipeline specifications."""
+"""Every located defect of a specification, of a plan under it, or of data checked against it."""
 
-from collections.abc import Generator, Iterator, Mapping
+from collections.abc import Generator, Iterator
 from importlib.util import find_spec
-from pathlib import Path
-from types import MappingProxyType
-from typing import Annotated, Any, Literal
+from typing import Literal
 
 import pandas as pd
-from pydantic import (
-    AfterValidator,
-    BeforeValidator,
-    Discriminator,
-    Field,
-    PlainSerializer,
-    Tag,
-    ValidationError,
-    model_validator,
-)
-from ruamel.yaml import YAML
-from ruamel.yaml.constructor import DuplicateKeyError
-from ruamel.yaml.error import MarkedYAMLError, YAMLError
 
+from ageml.components import COMPONENTS, METRICS, canonical_value, component, supports
 from ageml.domain import (
     Choices,
     ColumnKind,
     ColumnRoles,
-    EvaluationPlan,
     PipelinePlan,
     PlanNode,
     Range,
@@ -33,9 +18,7 @@ from ageml.domain import (
     Task,
     Value,
 )
-from ageml.llm import LLM
-from ageml.registry import COMPONENTS, METRICS, canonical_value, component, latest, supports
-from ageml.settings import Budget, Execution, GenerationPolicy, SearchPolicy, Seeds
+from ageml.specification.records import Candidate, Route, Specification, Stage, Step
 
 
 class Issue(Record):
@@ -49,204 +32,6 @@ class SpecificationError(ValueError):
     def __init__(self, issues: list[Issue]) -> None:
         self.issues = tuple(issues)
         super().__init__("\n".join(f"{issue.path}: {issue.message}" for issue in issues))
-
-
-def _domain_kind(raw: object) -> str:
-    listed = isinstance(raw, Choices) or (isinstance(raw, dict) and "values" in raw)
-    return "choices" if listed else "range"
-
-
-def _domain_input(raw: Any) -> Any:
-    # JSON arrays reach this validator as lists, so both spellings become tuples here.
-    raw = _tuples(raw)
-    return {"values": raw} if isinstance(raw, tuple) else raw
-
-
-# A YAML list declares choices; a mapping with low/high/log declares a range.
-type DomainSpec = Annotated[
-    Annotated[Choices, Tag("choices")] | Annotated[Range, Tag("range")],
-    Discriminator(_domain_kind),
-    BeforeValidator(
-        _domain_input,
-        json_schema_input_type=tuple[Value, ...] | Range,
-    ),
-]
-
-
-# Completed on loading, so that everything after it, saved runs included, sees full names.
-type Use = Annotated[str, AfterValidator(latest)]
-
-
-class Candidate(Record):
-    use: Use
-    parameters: Annotated[
-        Mapping[str, DomainSpec],
-        AfterValidator(MappingProxyType),
-        PlainSerializer(dict),
-    ] = Field(default_factory=dict, validate_default=True)
-
-
-class Step(Record):
-    """One stage: exactly one of its candidates is selected, or none if it is optional."""
-
-    id: str = Field(min_length=1)
-    optional: bool = False
-    candidates: tuple[Candidate, ...] = ()
-
-
-class Route(Record):
-    id: str = Field(min_length=1)
-    columns: ColumnKind
-    steps: tuple[Step, ...] = Field(min_length=1)
-
-
-class Stage(Step):
-    """An outer stage, which may route column kinds instead of naming candidates."""
-
-    routes: tuple[Route, ...] = ()
-
-
-class Atom(Record):
-    """True when the step is present and, if `use` is given, selects one of those candidates."""
-
-    step: str
-    use: tuple[Use, ...] = ()
-
-
-class Bounds(Record):
-    """An inclusive interval over a data fact."""
-
-    min: float | None = None
-    max: float | None = None
-
-    @model_validator(mode="after")
-    def _bounded(self) -> "Bounds":
-        if self.min is None and self.max is None:
-            raise ValueError("declare min or max")
-        return self
-
-    def contains(self, value: float) -> bool:
-        return (self.min is None or self.min <= value) and (self.max is None or value <= self.max)
-
-
-class DataCondition(Record):
-    """Conjunction over facts of the development data; fields mirror DataProfile."""
-
-    rows: Bounds | None = None
-    numeric_features: Bounds | None = None
-    categorical_features: Bounds | None = None
-    columns_with_missing: Bounds | None = None
-    numeric_with_missing: Bounds | None = None
-    max_categories: Bounds | None = None
-    classes: Bounds | None = None
-    minority_fraction: Bounds | None = None
-
-    def declared(self) -> Iterator[tuple[str, Bounds]]:
-        for name in type(self).model_fields:
-            if (bounds := getattr(self, name)) is not None:
-                yield name, bounds
-
-
-class Condition(Record):
-    """Conjunction of step, data and natural-language conditions; empty means always."""
-
-    steps: tuple[Atom, ...] = ()
-    data: DataCondition = DataCondition()
-    semantic: str | None = Field(default=None, min_length=1)
-
-
-class Rule(Record):
-    """When the condition applies, every required atom holds and no forbidden atom does."""
-
-    id: str = Field(min_length=1)
-    when: Condition = Condition()
-    require: tuple[Atom, ...] = ()
-    forbid: tuple[Atom, ...] = ()
-    soft: bool = False
-
-    @model_validator(mode="after")
-    def _consequential(self) -> "Rule":
-        if not self.require and not self.forbid:
-            raise ValueError("declare require or forbid")
-        return self
-
-
-class Specification(Record):
-    version: Literal[1]
-    name: str | None = Field(default=None, min_length=1)  # groups the runs of one study
-    task: Task
-    columns: ColumnRoles
-    evaluation: EvaluationPlan
-    budget: Budget = Budget()
-    seeds: Seeds = Seeds()
-    search: SearchPolicy = SearchPolicy()
-    execution: Execution = Execution()
-    generation: GenerationPolicy = GenerationPolicy()
-    llm: LLM | None = None
-    pipeline: tuple[Stage, ...] = Field(min_length=1)
-    constraints: tuple[Rule, ...] = ()
-
-
-def load_specification(
-    source: str | Path, overrides: Mapping[str, object] = MappingProxyType({})
-) -> Specification:
-    """Load YAML text, or a file given as a Path, reporting every located defect.
-
-    `overrides` replaces settings by path, such as `{"budget.trials": 50}`.
-    """
-    text = source.read_text(encoding="utf-8") if isinstance(source, Path) else source
-    try:
-        document = YAML(typ="safe", pure=True).load(text)
-    except DuplicateKeyError as error:
-        raise SpecificationError([_located(error, "duplicate key")]) from None
-    except MarkedYAMLError as error:
-        raise SpecificationError([_located(error, error.problem or "invalid YAML")]) from None
-    except YAMLError as error:
-        raise SpecificationError([Issue(path="document", message=str(error))]) from None
-    try:
-        spec = Specification.model_validate(_overridden(_tuples(document), overrides))
-    except ValidationError as error:
-        issues = [
-            Issue(path=_path(detail["loc"]), message=detail["msg"]) for detail in error.errors()
-        ]
-        raise SpecificationError(issues) from None
-    if issues := list(_defects(spec)):
-        raise SpecificationError(issues)
-    return spec
-
-
-def _overridden(document: Any, overrides: Mapping[str, object]) -> Any:
-    if not isinstance(document, dict):
-        return document  # validation reports it
-    for path, value in overrides.items():
-        section, name = path.split(".")
-        if isinstance(settings := document.get(section, {}) or {}, dict):
-            document[section] = {**settings, name: value}
-    return document
-
-
-def _located(error: MarkedYAMLError, message: str) -> Issue:
-    line = error.problem_mark.line + 1 if error.problem_mark else 0
-    detail = (error.problem or "").splitlines()[:1]
-    return Issue(path=f"line {line}", message=": ".join([message, *detail]))
-
-
-def _tuples(node: Any) -> Any:
-    if isinstance(node, dict):
-        return {key: _tuples(value) for key, value in node.items()}
-    if isinstance(node, list):
-        return tuple(_tuples(value) for value in node)
-    return node
-
-
-def _path(location: tuple[int | str, ...]) -> str:
-    # The union tag that follows a parameter name is not part of the document.
-    parts = [
-        str(part)
-        for index, part in enumerate(location)
-        if index < 2 or location[index - 2] != "parameters" or part not in ("choices", "range")
-    ]
-    return ".".join(parts) or "document"
 
 
 def _defects(spec: Specification) -> Iterator[Issue]:

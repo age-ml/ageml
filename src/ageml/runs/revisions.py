@@ -8,7 +8,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from ageml.compilation import render, unhandled_missing, validate_plan
+from ageml.components import require_metric
 from ageml.domain import (
     CodeRevision,
     Configuration,
@@ -24,18 +24,28 @@ from ageml.domain import (
     digest,
 )
 from ageml.evaluation import Reference, judge_output
-from ageml.generation import GeneratedRevision, Generation
-from ageml.judgments import resolve
-from ageml.planning import Choice, PlannedPipeline, PlanningReport, RuleOutcome
-from ageml.registry import require_metric
-from ageml.reports import Request, RunReport, TrialReport, fold_status
-from ageml.rules import judge, slots
-from ageml.runtime import Identities, trial_specs
+from ageml.pipelines import (
+    GeneratedRevision,
+    Generation,
+    render,
+    unhandled_missing,
+    validate_plan,
+    verify,
+)
+from ageml.planning import (
+    Choice,
+    PlannedPipeline,
+    PlanningReport,
+    RuleOutcome,
+    judge,
+    resolve,
+    slots,
+)
+from ageml.runs.reports import Request, RunReport, TrialReport, fold_status
+from ageml.runs.store import AttemptReport
+from ageml.runs.trials import Identities, trial_specs
 from ageml.search import Proposal
-from ageml.settings import Budget
-from ageml.specification import Specification, plan_defects
-from ageml.store import AttemptReport
-from ageml.verification import verify
+from ageml.specification import Budget, Specification, plan_defects
 
 FILE_SOURCE, FILE_PLAN, FILE_BASE = "pipeline.py", "plan.json", "base.json"
 

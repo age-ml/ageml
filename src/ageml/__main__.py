@@ -10,8 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, get_args
 
 from ageml import __version__
-from ageml.domain import Task
-from ageml.settings import (
+from ageml.cli import (
     FILE_ENV,
     LOCAL,
     SETTINGS,
@@ -24,11 +23,11 @@ from ageml.settings import (
     shown,
     unknown_variables,
 )
+from ageml.domain import Task
 
 if TYPE_CHECKING:
-    from ageml.backends import ContainerBackend
-    from ageml.reports import RepeatReport, RunReport
-    from ageml.runtime import Observer
+    from ageml.execution import ContainerBackend
+    from ageml.runs import Observer, RepeatReport, RunReport
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -97,7 +96,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
     try:
         if arguments.command == "candidates":
-            from ageml import catalog
+            from ageml.components import catalog
 
             listed = arguments.action == "list"
             lines = catalog.table(arguments.task) if listed else catalog.describe(arguments.name)
@@ -121,7 +120,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if arguments.command == "track":
             return _track(arguments.directory, local)
         from ageml import api
-        from ageml.reports import FILE_REPEATS
+        from ageml.runs import FILE_REPEATS
 
         if arguments.command in ("resume", "finalize", "revise"):
             directory = arguments.directory
@@ -260,7 +259,7 @@ def _observer(local: Machine) -> "Observer | None":
 
 def _track(directory: Path, local: Machine) -> int:
     from ageml import api, tracking
-    from ageml.reports import FILE_REPEATS
+    from ageml.runs import FILE_REPEATS
 
     repeated = (directory / FILE_REPEATS).is_file()
     tracking.require_mlflow()
@@ -275,7 +274,7 @@ def _track(directory: Path, local: Machine) -> int:
 
 
 def _backend(image: str | None, threads: int) -> "ContainerBackend | None":
-    from ageml.backends import ContainerBackend
+    from ageml.execution import ContainerBackend
 
     return ContainerBackend(image, threads) if image else None
 

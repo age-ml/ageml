@@ -5,6 +5,7 @@ from collections.abc import Mapping
 
 from jinja2 import Environment, StrictUndefined
 
+from ageml.components import COLUMN_TRANSFORMER, canonical_value, component, pipeline_path
 from ageml.domain import (
     Binding,
     Choices,
@@ -19,7 +20,6 @@ from ageml.domain import (
     contains,
     digest,
 )
-from ageml.registry import COLUMN_TRANSFORMER, canonical_value, component, pipeline_path
 from ageml.resources import FILE_PIPELINE_TEMPLATE
 from ageml.specification import Specification, Step
 

@@ -4,8 +4,8 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from typing import Literal
 
+from ageml.components import COLUMN_TRANSFORMER
 from ageml.domain import DataProfile
-from ageml.registry import COLUMN_TRANSFORMER
 from ageml.specification import Atom, Rule, Specification
 
 type Outcome = Literal["satisfied", "violated", "unknown"]

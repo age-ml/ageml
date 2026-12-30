@@ -9,12 +9,12 @@ import json
 
 from jinja2 import Environment, StrictUndefined
 
-from ageml.compilation import fill
+from ageml.components import component
 from ageml.domain import CodeRevision, PipelinePlan, PlanNode, Record, digest
 from ageml.llm import LLM, Ask, LLMFailure, LLMRequest
-from ageml.registry import component
+from ageml.pipelines.compilation import fill
+from ageml.pipelines.verification import VerificationReport, verify
 from ageml.resources import FILE_GENERATION_PROMPT
-from ageml.verification import VerificationReport, verify
 
 PROMPT_ID = "generate@2"
 

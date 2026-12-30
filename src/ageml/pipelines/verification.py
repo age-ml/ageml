@@ -7,8 +7,8 @@ next to the plan: what contradicts the plan fails, and what it cannot read is un
 import ast
 from typing import Any, Literal
 
+from ageml.components import COLUMN_TRANSFORMER, COMPONENTS, component, pipeline_path
 from ageml.domain import PipelinePlan, PlanNode, Record, digest
-from ageml.registry import COLUMN_TRANSFORMER, COMPONENTS, component, pipeline_path
 
 CHECKER = "plan-ast@1"
 MAX_CHARACTERS = 200_000

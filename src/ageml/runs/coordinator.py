@@ -1,25 +1,20 @@
 """The coordinator: admission, dispatch, commits and recovery of one run."""
 
-import logging
 import time
 from collections import deque
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
-from pathlib import Path
 from threading import Event as Flag
-from typing import Any, Literal
+from typing import Any
 
 import pandas as pd
 
-from ageml.backends import Backend
-from ageml.compilation import assign_seeds, render, validate_bindings, validate_plan
+from ageml.components import METRICS
 from ageml.domain import (
     Binding,
     CodeRevision,
     Configuration,
-    DatasetSnapshot,
-    Environment,
     Failure,
     Outcome,
     Partition,
@@ -28,47 +23,25 @@ from ageml.domain import (
     TrialSpec,
 )
 from ageml.evaluation import aggregate, judge_output, reference
-from ageml.generation import Generation, generate
+from ageml.execution import Backend, Job
 from ageml.llm import Broker, Journal
-from ageml.registry import METRICS
-from ageml.reports import Request, fold_status
+from ageml.pipelines import (
+    Generation,
+    VerificationReport,
+    generate,
+    render,
+    validate_bindings,
+    validate_plan,
+    verify,
+)
+from ageml.runs.events import Event, EventKind, Observer, notify
+from ageml.runs.reports import Request, fold_status
+from ageml.runs.store import AttemptState, RunState, RunStore
+from ageml.runs.trials import Identities, trial_specs
 from ageml.search import Key, Proposal, Search, identify
-from ageml.settings import Seeds
-from ageml.store import AttemptState, RunState, RunStore
-from ageml.verification import VerificationReport, verify
-from ageml.worker import Job
 
 REFIT_FITS = 1  # always reserved, so a search cannot consume the final refit
 UNTRUSTED = "source that no one reviewed runs only in a container; pass a backend or image"
-logger = logging.getLogger(__name__)
-
-type EventKind = Literal[
-    "generation-ended",
-    "configuration-admitted",
-    "attempt-started",
-    "attempt-succeeded",
-    "attempt-failed",
-    "run-ended",
-    "winner-selected",
-    "model-frozen",
-    "test-ended",
-]
-
-
-@dataclass(frozen=True)
-class Event:
-    """Something already committed; observers can neither prevent nor alter it."""
-
-    kind: EventKind
-    directory: Path
-    subject: str = ""
-
-    @property
-    def run_id(self) -> str:
-        return self.directory.name
-
-
-type Observer = Callable[[Event], None]
 
 
 @dataclass(frozen=True)
@@ -91,51 +64,6 @@ class Group:
     @property
     def score(self) -> float | None:
         return aggregate([aggregate(folds) for folds in self.trials.values()])
-
-
-@dataclass(frozen=True)
-class Identities:
-    """Fingerprints shared by every trial of a run."""
-
-    dataset: str
-    evaluation: str
-    partition: str
-    environment: str
-
-    @classmethod
-    def of(
-        cls,
-        request: Request,
-        dataset: DatasetSnapshot,
-        split: Partition,
-        environment: Environment,
-    ) -> "Identities":
-        return cls(
-            dataset=dataset.fingerprint,
-            evaluation=request.evaluation.fingerprint,
-            partition=split.fingerprint,
-            environment=environment.fingerprint,
-        )
-
-
-def trial_specs(
-    configuration: Configuration, plan: PipelinePlan, identities: Identities, seeds: Seeds
-) -> tuple[TrialSpec, ...]:
-    """The complete seed group of a configuration."""
-    return tuple(
-        TrialSpec(
-            dataset=identities.dataset,
-            evaluation=identities.evaluation,
-            partition=identities.partition,
-            environment=identities.environment,
-            plan=configuration.plan,
-            revision=configuration.revision,
-            bindings=configuration.bindings,
-            estimator_seed=seed,
-            seeds=assign_seeds(plan, seed),
-        )
-        for seed in seeds.estimator
-    )
 
 
 class Coordinator:
@@ -472,16 +400,6 @@ class Coordinator:
 
     def _emit(self, kind: EventKind, subject: str = "") -> None:
         notify(self.observer, Event(kind=kind, directory=self.store.directory, subject=subject))
-
-
-def notify(observer: Observer | None, event: Event) -> None:
-    """Deliver an event; an observer's failure is logged and changes nothing else."""
-    if observer is None:
-        return
-    try:
-        observer(event)
-    except Exception:
-        logger.warning("observer failed on %s", event.kind, exc_info=True)
 
 
 def confirm_bindings(outcome: Success, expected: tuple[Binding, ...]) -> Outcome:

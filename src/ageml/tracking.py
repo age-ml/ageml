@@ -10,11 +10,10 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from ageml.components import COLUMN_TRANSFORMER
 from ageml.domain import PipelinePlan
-from ageml.registry import COLUMN_TRANSFORMER
-from ageml.reports import FILE_REPEATS, ConfigurationReport, RunReport, read_run
-from ageml.rules import slots
-from ageml.runtime import Event
+from ageml.planning import slots
+from ageml.runs import FILE_REPEATS, ConfigurationReport, Event, RunReport, read_run
 
 if TYPE_CHECKING:
     from mlflow import MlflowClient

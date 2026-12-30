@@ -9,7 +9,7 @@ from collections.abc import Iterable, Iterator, Sequence
 from typing import TYPE_CHECKING
 
 from ageml.domain import Binding, Choices, Domain, ParameterDomain, PipelinePlan, Record, Value
-from ageml.settings import SearchPolicy
+from ageml.specification import SearchPolicy
 
 if TYPE_CHECKING:
     from optuna.distributions import BaseDistribution

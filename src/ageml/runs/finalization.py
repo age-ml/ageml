@@ -11,8 +11,7 @@ from threading import Event as Flag
 import pandas as pd
 from pydantic import ValidationError
 
-from ageml.backends import Backend
-from ageml.compilation import assign_seeds
+from ageml.components import METRICS
 from ageml.domain import (
     CodeRevision,
     Configuration,
@@ -28,10 +27,10 @@ from ageml.domain import (
     TestAccess,
 )
 from ageml.evaluation import judge_output, reference
-from ageml.registry import METRICS
-from ageml.reports import ConfigurationReport, Request, best_configuration, fold_status
-from ageml.store import RunStore
-from ageml.worker import FILE_MODEL, FILE_OUTCOME, OUTCOME, Job, Mode
+from ageml.execution import FILE_MODEL, FILE_OUTCOME, OUTCOME, Backend, Job, Mode
+from ageml.pipelines import assign_seeds
+from ageml.runs.reports import ConfigurationReport, Request, best_configuration, fold_status
+from ageml.runs.store import RunStore
 
 TEST_WORKSPACE = "final-test"
 

@@ -149,7 +149,7 @@ dmypy.json
 
 # Local run outputs and tooling state
 artifacts/
-runs/
+/runs/
 results/
 node_modules/
 .mypy_cache/

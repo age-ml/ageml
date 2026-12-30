@@ -1,4 +1,4 @@
-"""One job in a fresh process: `python -I -m ageml.worker WORKSPACE`.
+"""One job in a fresh process: `python -I -m ageml.execution.worker WORKSPACE`.
 
 A workspace holds only what its mode needs: training rows and labels to fit, unlabeled rows
 to predict, and a fitted model for the final test. Models are only ever loaded here.
@@ -8,67 +8,15 @@ import pickle
 import sys
 from importlib import import_module
 from pathlib import Path
-from typing import IO, Any, Literal
+from typing import Any
 
 import numpy as np
 import pandas as pd
-from pydantic import TypeAdapter
 
-from ageml.domain import Binding, ColumnRoles, Failure, Outcome, Record, Success
+from ageml.components import component
+from ageml.domain import Binding, Failure, Outcome, Success
+from ageml.execution.jobs import FILE_MODEL, FILE_OUTCOME, OUTCOME, Job
 from ageml.factory import BuildContext, Estimator
-from ageml.registry import component
-
-type Mode = Literal["evaluate", "refit", "predict"]
-
-OUTCOME: TypeAdapter[Outcome] = TypeAdapter(Outcome)
-FILE_OUTCOME = "outcome.json"
-FILE_MODEL = "model.pkl"
-
-
-class Job(Record):
-    """`evaluate` fits and predicts, `refit` fits and saves, `predict` loads and predicts."""
-
-    mode: Mode = "evaluate"
-    source: str
-    bindings: tuple[Binding, ...]
-    columns: ColumnRoles
-    probabilities: bool = False
-
-    def write(
-        self,
-        workspace: Path,
-        *,
-        train: pd.DataFrame | None = None,
-        labels: pd.Series | None = None,
-        features: pd.DataFrame | None = None,
-        model: bytes | None = None,
-    ) -> None:
-        """Stage the job; the index of `features` carries the row ids to report."""
-        (workspace / "job.json").write_text(self.canonical_payload(), encoding="utf-8")
-        for name, content in (("train", train), ("labels", labels), ("features", features)):
-            if content is not None:
-                with (workspace / f"{name}.pkl").open("wb") as stream:
-                    write_frame(content, stream)
-        if model is not None:
-            (workspace / FILE_MODEL).write_bytes(model)
-
-
-def write_frame(content: "pd.DataFrame | pd.Series[Any]", stream: IO[bytes]) -> None:
-    """Pickle rows so that they load without pyarrow, which pandas uses for text if it can.
-
-    MLflow installs pyarrow next to the coordinator, while a worker's image has none.
-    """
-
-    def plain(dtype: Any) -> Any:
-        arrow = isinstance(dtype, pd.StringDtype) and dtype.storage == "pyarrow"
-        return pd.StringDtype("python", na_value=dtype.na_value) if arrow else dtype
-
-    if isinstance(content, pd.DataFrame):
-        content = content.astype({name: plain(dtype) for name, dtype in content.dtypes.items()})
-        content.columns = content.columns.astype(plain(content.columns.dtype))
-    else:
-        content = content.astype(plain(content.dtype))
-    pickle.dump(content, stream)
 
 
 def build(source: str, context: BuildContext) -> Estimator:

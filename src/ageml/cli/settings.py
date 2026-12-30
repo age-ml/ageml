@@ -9,73 +9,17 @@ import re
 import types
 from collections.abc import Iterator, Mapping
 from pathlib import Path
-from typing import Annotated, Any, Literal, NamedTuple, get_args, get_origin
+from typing import Annotated, Any, NamedTuple, get_args, get_origin
 
-from pydantic import Field, TypeAdapter, ValidationError, model_validator
+from pydantic import TypeAdapter, ValidationError
 
 from ageml import defaults
-from ageml.domain import Duration, EvaluationPlan, Record
+from ageml.domain import EvaluationPlan, Record
 from ageml.llm import LLM
+from ageml.specification import Budget, Execution, GenerationPolicy, SearchPolicy, Seeds
 
 PREFIX = "AGEML_"
 FILE_ENV = ".env"
-
-
-class Budget(Record):
-    """Bounds on work; a trial is one configuration under one estimator seed."""
-
-    trials: int = Field(default=defaults.TRIALS, ge=1)
-    fits: int | None = Field(default=defaults.FITS, ge=1)
-    max_time: Duration | None = Field(default=defaults.MAX_TIME, gt=0)
-    plans: Annotated[int, Field(ge=1)] | None = defaults.PLANS
-    max_planning_time: Duration = Field(default=defaults.MAX_PLANNING_TIME, gt=0)
-    llm_requests: int = Field(default=defaults.LLM_REQUESTS, ge=1)  # retries and repairs included
-
-
-class Seeds(Record):
-    planning: int = defaults.PLANNING_SEED
-    search: int = defaults.SEARCH_SEED
-    estimator: tuple[Annotated[int, Field(ge=0)], ...] = Field(
-        default=defaults.ESTIMATOR_SEEDS, min_length=1
-    )
-    final: Annotated[int, Field(ge=0)] | None = defaults.FINAL_SEED
-    repeats: int = Field(default=defaults.REPEATS, ge=1)  # whole experiments, each reseeded
-
-    @model_validator(mode="after")
-    def _distinct(self) -> "Seeds":
-        if len(set(self.estimator)) < len(self.estimator):
-            raise ValueError("estimator seeds must be distinct")
-        return self
-
-
-class Execution(Record):
-    """Local resources. Only infrastructure failures are retried."""
-
-    workers: int = Field(default=defaults.WORKERS, ge=1)
-    threads: int = Field(default=defaults.THREADS, ge=1)
-    max_fit_time: Duration = Field(default=defaults.MAX_FIT_TIME, gt=0)
-    max_attempts: int = Field(default=defaults.FIT_ATTEMPTS, ge=1)
-
-
-class SearchPolicy(Record):
-    """How values are chosen. Learning happens only between batches, so choices are repeatable."""
-
-    strategy: Literal["grid", "random", "tpe"] = defaults.SEARCH_STRATEGY
-    batch: int = Field(default=defaults.SEARCH_BATCH, ge=1)  # configurations between learning
-    turns: Literal["equal", "adaptive"] = defaults.TURNS  # adaptive: more for plans that score well
-    prioritizer: Literal["none", "llm"] = defaults.PRIORITIZER  # who says what to try first
-    # Preferred plans at most; none for as many as exploration allows.
-    shortlist: Annotated[int, Field(ge=1)] | None = defaults.SHORTLIST
-    exploration: float = Field(
-        default=defaults.EXPLORATION, gt=0, le=1
-    )  # share of turns for all plans
-
-
-class GenerationPolicy(Record):
-    """Who writes the factories. LLM source runs only in an isolating backend."""
-
-    source: Literal["template", "llm"] = defaults.SOURCE
-    repairs: int = Field(default=defaults.REPAIRS, ge=0)
 
 
 class Machine(Record):
