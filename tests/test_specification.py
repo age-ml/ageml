@@ -43,6 +43,11 @@ steps:
         hidden_layer_sizes: [[8], [8, 4]]
 """
 
+HOW = (
+    "; see `ageml candidates list`, or write the path of a class, such as "
+    "sklearn.ensemble.ExtraTreesClassifier"
+)
+
 
 def rejected(text: str) -> dict[str, str]:
     with pytest.raises(SpecificationError) as error:
@@ -235,7 +240,7 @@ def test_the_same_candidate_with_and_without_a_version_is_a_duplicate() -> None:
 @pytest.mark.parametrize("name", ["magic", "mlp_classifier@", "mlp_classifier@2", ""])
 def test_unknown_names_and_versions_are_refused(name: str) -> None:
     issues = rejected(BASE.replace(MODEL, f"'{name}'"))
-    assert issues == {f"steps.classifier.candidates.{name}": f"unknown candidate {name!r}"}
+    assert issues == {f"steps.classifier.candidates.{name}": f"unknown candidate {name!r}{HOW}"}
 
 
 def test_packaged_examples_name_versions() -> None:
