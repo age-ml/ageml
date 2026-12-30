@@ -16,7 +16,7 @@ VALIDATION_FRACTION = 0.25
 TRIALS = 20
 FITS = None  # unlimited
 MAX_TIME = None  # unlimited
-PLANS = 10
+PLANS = None  # as many as the trials can try
 MAX_PLANNING_TIME = 10.0
 LLM_REQUESTS = 50
 

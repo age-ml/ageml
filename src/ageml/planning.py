@@ -224,6 +224,8 @@ def enumerate_plans(
     Plans that follow the preferences form a shortlist before all others, never the whole report.
     """
     deadline = clock() + spec.budget.max_planning_time
+    # A configuration takes one trial for each estimator seed.
+    limit = spec.budget.plans or max(1, spec.budget.trials // len(spec.seeds.estimator))
     rng = random.Random(spec.seeds.planning)
     plans: list[PlannedPipeline] = []
     conflicts: tuple[str, ...] = ()
@@ -234,8 +236,8 @@ def enumerate_plans(
         if not solver.satisfiable():
             status, conflicts = "unsatisfiable", solver.conflicting_rules()
         elif preferences:
-            others = math.ceil(spec.budget.plans * spec.search.exploration)
-            room = max(1, spec.budget.plans - others)
+            others = math.ceil(limit * spec.search.exploration)
+            room = max(1, limit - others)
             size = min(spec.search.shortlist or room, room)
             # Its own generator leaves the other plans in their usual order.
             separate = random.Random(f"{spec.seeds.planning}/preferred")
@@ -248,7 +250,7 @@ def enumerate_plans(
                 break
             solver.prefer(preferring)
             while (selection := solver.sample(rng)) is not None:
-                if len(plans) == spec.budget.plans:
+                if len(plans) == limit:
                     status = "bounded"
                     break
                 plans.append(_planned(spec, selection, facts))

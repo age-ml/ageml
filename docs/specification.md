@@ -193,7 +193,9 @@ Soft rules order plans, those meeting all of them first, and never exclude one.
 
 ## Planning
 
-At most `budget.plans` plans are proposed within `budget.max_planning_time`. The report says
+At most `budget.plans` plans are proposed within `budget.max_planning_time`; unless it is set, as
+many as `budget.trials` can try once each. When the constraints allow fewer, the remaining trials
+try more parameter values. The report says
 whether the space is `complete`, `bounded` by the plan limit, `truncated` by the deadline or
 `unsatisfiable`, naming the conflicting rules. `seeds.planning` reproduces the proposal
 order; the sample is not claimed to be uniform.
@@ -287,7 +289,7 @@ Small batches learn sooner; batches smaller than `execution.workers` can leave w
 With `turns: adaptive`, under any strategy, plans that score well get more turns. Each plan is
 tried once; then turns are shared in proportion to 1, 1/2, 1/3 and so on, from the plan with the
 best validation score down. No plan is given up, places are updated after every `batch`, and a plan
-that only failed comes last. This needs `budget.trials` well above `budget.plans`: with one trial
+that only failed comes last. Set `budget.plans` well below `budget.trials` with it: with one trial
 for each plan it changes nothing. The default, `equal`, gives every plan as many turns.
 
 With template source, the same specification, data and library versions propose the same

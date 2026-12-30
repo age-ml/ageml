@@ -27,7 +27,7 @@ class Budget(Record):
     trials: int = Field(default=defaults.TRIALS, ge=1)
     fits: int | None = Field(default=defaults.FITS, ge=1)
     max_time: Duration | None = Field(default=defaults.MAX_TIME, gt=0)
-    plans: int = Field(default=defaults.PLANS, ge=1)
+    plans: Annotated[int, Field(ge=1)] | None = defaults.PLANS
     max_planning_time: Duration = Field(default=defaults.MAX_PLANNING_TIME, gt=0)
     llm_requests: int = Field(default=defaults.LLM_REQUESTS, ge=1)  # retries and repairs included
 

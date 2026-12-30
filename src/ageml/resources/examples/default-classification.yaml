@@ -18,7 +18,7 @@ evaluation:
 search: {strategy: random} # or grid, tpe
 budget:
   trials: 40 # configurations, times estimator seeds
-  plans: 20 # pipeline structures sampled from those the constraints allow
+  plans: null # pipeline structures to sample; null for as many as the trials can try
   max_time: null # of the search, such as 90s, 30m or 1h30m
   max_planning_time: 10s
 seeds:
