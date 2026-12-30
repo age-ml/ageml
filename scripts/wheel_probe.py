@@ -6,7 +6,6 @@ import importlib
 import importlib.metadata
 import importlib.resources
 import importlib.util
-import json
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -81,14 +80,9 @@ def main() -> int:
     resources = importlib.resources.files(module_name)
     if not resources.joinpath("py.typed").is_file():
         raise RuntimeError("The wheel omitted py.typed")
-    metadata = json.loads(resources.joinpath("resources", "bootstrap.json").read_text("utf-8"))
-    if metadata["distribution"] != distribution or metadata["schema_version"] != 1:
-        raise RuntimeError("The wheel contains incorrect bootstrap metadata")
-    module_resources = importlib.import_module(f"{module_name}.resources")
-    if module_resources.FILE_BOOTSTRAP.read_bytes() != (
-        resources.joinpath("resources", "bootstrap.json").read_bytes()
-    ):
-        raise RuntimeError("Packaged resource constant points to different bytes")
+    packaged = vars(importlib.import_module(f"{module_name}.resources")).items()
+    if missing := [name for name, path in packaged if name[:4] == "FILE" and not path.is_file()]:
+        raise RuntimeError(f"The wheel omitted {', '.join(missing)}")
     for development_module in ("pytest", "mypy", "ruff", "coverage", "poethepoet", "hypothesis"):
         if importlib.util.find_spec(development_module) is not None:
             raise RuntimeError(

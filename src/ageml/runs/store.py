@@ -19,6 +19,8 @@ from ageml.search import Proposal
 DATABASE_VERSION = 6
 
 type RunState = Literal["running", "complete", "interrupted", "budget-exhausted"]
+SEARCHED: tuple[RunState, ...] = ("complete", "budget-exhausted")  # the search is over
+type Ordered = Literal["exchanges", "proposals", "configurations"]  # tables of whole records
 type AttemptState = Literal["running", "succeeded", "failed", "cancelled", "abandoned"]
 
 
@@ -168,27 +170,30 @@ class RunStore:
         )
         return [self._decode(kind, *row) for row in rows]
 
+    @staticmethod
+    def _append(connection: sqlite3.Connection, table: Ordered, record: Record) -> None:
+        connection.execute(
+            f"INSERT INTO {table} (fingerprint, payload) VALUES (?, ?)",
+            (record.fingerprint, record.canonical_payload()),
+        )
+
+    def _listed[R: Record](self, table: Ordered, kind: type[R]) -> list[R]:
+        rows = self._query(f"SELECT fingerprint, payload FROM {table} ORDER BY ordinal")
+        return [self._decode(kind, *row) for row in rows]
+
     def add_exchange(self, exchange: Exchange) -> None:
         with self._transaction() as connection:
-            connection.execute(
-                "INSERT INTO exchanges (fingerprint, payload) VALUES (?, ?)",
-                (exchange.fingerprint, exchange.canonical_payload()),
-            )
+            self._append(connection, "exchanges", exchange)
 
     def exchanges(self) -> list[Exchange]:
-        rows = self._query("SELECT fingerprint, payload FROM exchanges ORDER BY ordinal")
-        return [self._decode(Exchange, *row) for row in rows]
+        return self._listed("exchanges", Exchange)
 
     def add_proposal(self, proposal: Proposal) -> None:
         with self._transaction() as connection:
-            connection.execute(
-                "INSERT INTO proposals (fingerprint, payload) VALUES (?, ?)",
-                (proposal.fingerprint, proposal.canonical_payload()),
-            )
+            self._append(connection, "proposals", proposal)
 
     def proposals(self) -> list[Proposal]:
-        rows = self._query("SELECT fingerprint, payload FROM proposals ORDER BY ordinal")
-        return [self._decode(Proposal, *row) for row in rows]
+        return self._listed("proposals", Proposal)
 
     def get_object[R: Record](self, fingerprint: str, kind: type[R]) -> R:
         rows = self._query("SELECT payload FROM objects WHERE fingerprint = ?", fingerprint)
@@ -234,10 +239,7 @@ class RunStore:
                 "INSERT OR IGNORE INTO objects VALUES (?, ?)",
                 [(record.fingerprint, record.canonical_payload()) for record in uses],
             )
-            connection.execute(
-                "INSERT INTO configurations (fingerprint, payload) VALUES (?, ?)",
-                (owner, configuration.canonical_payload()),
-            )
+            self._append(connection, "configurations", configuration)
             connection.executemany(
                 "INSERT INTO trials (fingerprint, configuration, payload) VALUES (?, ?, ?)",
                 [(trial.fingerprint, owner, trial.canonical_payload()) for trial in trials],
@@ -257,8 +259,7 @@ class RunStore:
             )
 
     def configurations(self) -> list[Configuration]:
-        rows = self._query("SELECT fingerprint, payload FROM configurations ORDER BY ordinal")
-        return [self._decode(Configuration, *row) for row in rows]
+        return self._listed("configurations", Configuration)
 
     def trials(self, configuration: str) -> list[TrialSpec]:
         rows = self._query(
@@ -320,31 +321,19 @@ class RunStore:
 
     def attempts(self) -> list[AttemptReport]:
         with closing(sqlite3.connect(self._database)) as connection:
-            rows = connection.execute(
-                "SELECT attempt_id, trial, fold, state, started_at, finished_at, failure, result,"
-                " run FROM attempts ORDER BY ordinal"
-            ).fetchall()
+            connection.row_factory = sqlite3.Row
+            rows = connection.execute("SELECT * FROM attempts ORDER BY ordinal").fetchall()
         return [
             AttemptReport(
-                attempt_id=attempt_id,
-                trial=trial,
-                fold=fold,
-                state=state,
-                started_at=started_at,
-                finished_at=finished_at,
-                failure=Failure.model_validate_json(failure) if failure else None,
-                result=FoldResult.model_validate_json(result) if result else None,
-                run=run,
+                attempt_id=row["attempt_id"],
+                trial=row["trial"],
+                fold=row["fold"],
+                state=row["state"],
+                started_at=row["started_at"],
+                finished_at=row["finished_at"],
+                failure=Failure.model_validate_json(row["failure"]) if row["failure"] else None,
+                result=FoldResult.model_validate_json(row["result"]) if row["result"] else None,
+                run=row["run"],
             )
-            for (
-                attempt_id,
-                trial,
-                fold,
-                state,
-                started_at,
-                finished_at,
-                failure,
-                result,
-                run,
-            ) in rows
+            for row in rows
         ]

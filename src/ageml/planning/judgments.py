@@ -2,13 +2,12 @@
 
 import json
 from collections.abc import Iterator
-from typing import Any, Literal
+from typing import Literal
 
-from jinja2 import Environment, StrictUndefined
 from pydantic import Field, ValidationError
 
-from ageml.domain import DataProfile, Record, digest
-from ageml.llm import LLM, Ask, LLMFailure, LLMRequest
+from ageml.domain import DataProfile, Record
+from ageml.llm import LLM, Ask, LLMFailure, prompted
 from ageml.planning.rules import data_holds
 from ageml.resources import FILE_JUDGMENT_PROMPT
 from ageml.specification import Rule, Specification
@@ -43,29 +42,28 @@ def assess(spec: Specification, facts: DataProfile, llm: LLM, ask: Ask) -> tuple
     return tuple(_judge(spec, rule, facts, llm, ask) for rule in pending)
 
 
-def describe(spec: Specification, facts: DataProfile) -> dict[str, Any]:
+def describe(spec: Specification, facts: DataProfile) -> str:
     """All that a model may learn about the data: declared names and development aggregates."""
-    return {
+    shown = {
         "task": spec.task,
         "target column": spec.columns.target,
         "numeric feature columns": spec.columns.numeric,
         "categorical feature columns": spec.columns.categorical,
         "development rows": facts.model_dump(mode="json"),
     }
+    return json.dumps(shown, indent=1)
 
 
 def _judge(spec: Specification, rule: Rule, facts: DataProfile, llm: LLM, ask: Ask) -> Judgment:
-    template = FILE_JUDGMENT_PROMPT.read_text(encoding="utf-8")
-    request = LLMRequest(
+    request = prompted(
+        FILE_JUDGMENT_PROMPT,
+        prompt=PROMPT_ID,
         purpose="judgment",
         subject=rule.id,
         llm=llm,
-        prompt=PROMPT_ID,
-        prompt_digest=digest(template.encode()),
-        text=Environment(undefined=StrictUndefined)
-        .from_string(template)
-        .render(statement=rule.when.semantic, facts=json.dumps(describe(spec, facts), indent=1)),
-        response_schema=json.dumps(Answer.model_json_schema()),
+        schema=Answer.model_json_schema(),
+        statement=rule.when.semantic,
+        facts=describe(spec, facts),
     )
     answer, failure = None, None
     if isinstance(reply := ask(request), LLMFailure):

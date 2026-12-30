@@ -1,7 +1,7 @@
 [project]
 name = "age-ml"
 version = "6.0.0.dev0"
-description = "Specification-driven agentic AutoML: clean reimplementation bootstrap"
+description = "Specification-driven agentic AutoML"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]

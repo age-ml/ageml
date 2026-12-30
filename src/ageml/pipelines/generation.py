@@ -6,12 +6,11 @@ each expression is reprinted from its syntax tree, so equivalent answers give th
 
 import ast
 import json
-
-from jinja2 import Environment, StrictUndefined
+from typing import Any
 
 from ageml.components import component
 from ageml.domain import CodeRevision, PipelinePlan, PlanNode, Record, digest
-from ageml.llm import LLM, Ask, LLMFailure, LLMRequest
+from ageml.llm import LLM, Ask, LLMFailure, prompted
 from ageml.pipelines.compilation import fill
 from ageml.pipelines.verification import VerificationReport, verify
 from ageml.resources import FILE_GENERATION_PROMPT
@@ -40,19 +39,21 @@ class Generation(Record):
 
 def generate(plan: PipelinePlan, llm: LLM, repairs: int, ask: Ask) -> Generation:
     """Ask for a factory, returning rejected source with its diagnostics up to `repairs` times."""
-    template = FILE_GENERATION_PROMPT.read_text(encoding="utf-8")
     revisions: list[GeneratedRevision] = []
     failure = None
     while len(revisions) <= repairs:
         previous = revisions[-1] if revisions else None
-        request = LLMRequest(
+        request = prompted(
+            FILE_GENERATION_PROMPT,
+            prompt=PROMPT_ID,
             purpose="repair" if previous else "generation",
             subject=plan.fingerprint,
             llm=llm,
-            prompt=PROMPT_ID,
-            prompt_digest=digest(template.encode()),
-            text=_prompt(template, plan, previous),
-            response_schema=_schema(plan),
+            schema=_schema(plan),
+            stub=fill(plan, {node.node_id: f"<<{node.node_id}>>" for node in _steps(plan)}),
+            steps=describe(plan),
+            source=previous.source if previous else None,
+            findings=previous.verification.findings if previous else (),
         )
         reply = ask(request)
         if isinstance(reply, LLMFailure):
@@ -85,10 +86,10 @@ def _steps(plan: PipelinePlan) -> list[PlanNode]:
     return [node for node in plan.walk() if not node.routes]
 
 
-def _schema(plan: PipelinePlan) -> str:
+def _schema(plan: PipelinePlan) -> dict[str, Any]:
     names = [node.node_id for node in _steps(plan)]
     properties = {name: {"type": "string"} for name in names}
-    return json.dumps({"type": "object", "properties": properties, "required": names})
+    return {"type": "object", "properties": properties, "required": names}
 
 
 def _reprinted(expression: str) -> str:
@@ -96,24 +97,6 @@ def _reprinted(expression: str) -> str:
         return ast.unparse(ast.parse(expression.strip(), mode="eval"))
     except (SyntaxError, ValueError, RecursionError, MemoryError):
         return expression  # the verifier says what is wrong with it
-
-
-def _prompt(template: str, plan: PipelinePlan, previous: GeneratedRevision | None) -> str:
-    findings = [
-        f"{item.name}: {item.detail}"
-        for item in (previous.verification.properties if previous else ())
-        if item.outcome != "pass"
-    ]
-    return (
-        Environment(undefined=StrictUndefined, trim_blocks=True, lstrip_blocks=True)
-        .from_string(template)
-        .render(
-            stub=fill(plan, {node.node_id: f"<<{node.node_id}>>" for node in _steps(plan)}),
-            steps=describe(plan),
-            source=previous.source if previous else None,
-            findings=findings,
-        )
-    )
 
 
 def describe(plan: PipelinePlan) -> str:

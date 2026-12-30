@@ -7,12 +7,11 @@ of the specification, so they can neither admit a plan nor exclude one.
 import json
 from typing import Any
 
-from jinja2 import Environment, StrictUndefined
 from pydantic import Field
 
 from ageml.components import COLUMN_TRANSFORMER
-from ageml.domain import DataProfile, Record, digest
-from ageml.llm import LLM, Ask, LLMFailure, LLMRequest
+from ageml.domain import DataProfile, Record
+from ageml.llm import LLM, Ask, LLMFailure, prompted
 from ageml.planning.judgments import describe
 from ageml.planning.rules import slots
 from ageml.resources import FILE_PREFERENCE_PROMPT
@@ -50,21 +49,16 @@ def advise(spec: Specification, facts: DataProfile, llm: LLM, ask: Ask) -> Advic
     }
     if not choices:
         return None
-    template = FILE_PREFERENCE_PROMPT.read_text(encoding="utf-8")
-    request = LLMRequest(
+    request = prompted(
+        FILE_PREFERENCE_PROMPT,
+        prompt=PROMPT_ID,
         purpose="preference",
         subject=spec.fingerprint,
         llm=llm,
-        prompt=PROMPT_ID,
-        prompt_digest=digest(template.encode()),
-        text=Environment(undefined=StrictUndefined)
-        .from_string(template)
-        .render(
-            metric=spec.evaluation.metric,
-            facts=json.dumps(describe(spec, facts), indent=1),
-            steps="\n".join(f"{step}: {json.dumps(uses)}" for step, uses in choices.items()),
-        ),
-        response_schema=json.dumps(_schema(choices)),
+        schema=_schema(choices),
+        metric=spec.evaluation.metric,
+        facts=describe(spec, facts),
+        steps="\n".join(f"{step}: {json.dumps(uses)}" for step, uses in choices.items()),
     )
     if isinstance(reply := ask(request), LLMFailure):
         return Advice(request=request.fingerprint, failure=reply)

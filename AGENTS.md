@@ -38,7 +38,7 @@ Library imports must not configure logging, alter environment variables, seed gl
 random generators, create directories or instantiate provider clients.
 
 Long prompts, templates and non-code assets belong in resource files. Keep names
-general-to-specific, such as DIR_RESOURCES and FILE_BOOTSTRAP.
+general-to-specific, such as DIR_RESOURCES and FILE_STATE_SCHEMA.
 
 ## Scientific architecture
 

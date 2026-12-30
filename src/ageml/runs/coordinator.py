@@ -5,43 +5,35 @@ from collections import deque
 from collections.abc import Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
-from threading import Event as Flag
 from typing import Any
 
-import pandas as pd
-
-from ageml.components import METRICS
 from ageml.domain import (
     Binding,
     CodeRevision,
     Configuration,
     Failure,
     Outcome,
-    Partition,
     PipelinePlan,
-    Success,
     TrialSpec,
 )
-from ageml.evaluation import aggregate, judge_output, reference
-from ageml.execution import Backend, Job
+from ageml.evaluation import aggregate
 from ageml.llm import Broker, Journal
 from ageml.pipelines import (
+    GeneratedRevision,
     Generation,
-    VerificationReport,
     generate,
     render,
     validate_bindings,
     validate_plan,
     verify,
 )
-from ageml.runs.events import Event, EventKind, Observer, notify
-from ageml.runs.reports import Request, fold_status
+from ageml.runs.reports import fold_status
+from ageml.runs.session import UNTRUSTED, Session, confirmed
 from ageml.runs.store import AttemptState, RunState, RunStore
 from ageml.runs.trials import Identities, trial_specs
 from ageml.search import Key, Proposal, Search, identify
 
 REFIT_FITS = 1  # always reserved, so a search cannot consume the final refit
-UNTRUSTED = "source that no one reviewed runs only in a container; pass a backend or image"
 
 
 @dataclass(frozen=True)
@@ -52,6 +44,10 @@ class Task:
     trial: TrialSpec
     fold: int
     source: str
+
+    @property
+    def bindings(self) -> tuple[Binding, ...]:
+        return self.trial.bindings + self.trial.seeds
 
 
 @dataclass
@@ -71,28 +67,17 @@ class Coordinator:
 
     def __init__(
         self,
-        store: RunStore,
-        request: Request,
-        data: pd.DataFrame,
-        partition: Partition,
+        session: Session,
         identities: Identities,
-        backend: Backend,
-        observer: Observer | None,
-        cancel: Flag,
         search: Search,
         broker: Broker | None = None,
     ) -> None:
-        self.store, self.request, self.partition = store, request, partition
-        self.identities, self.backend, self.observer = identities, backend, observer
+        self.session, self.identities = session, identities
         self.search, self.broker = search, broker
+        store, request = self.store, self.request = session.store, session.request
+        self.partition, self.cancel = session.partition, session.cancel
         self.recorded = {key for key, _ in search.history}
         self.journal = Journal(request.budget.llm_requests, store.exchanges(), store.add_exchange)
-        self.cancel = cancel
-        columns = request.columns
-        # Positions identify rows, whatever index labels the caller used.
-        positional = data.reset_index(drop=True)
-        self.features = positional[list(columns.features)]
-        self.target = reference(positional, columns, request.task, partition)
         self.queue: deque[Task] = deque()
         self.active: dict[Future[Outcome], tuple[str, Task]] = {}
         self.generating: dict[Future[Generation], str] = {}
@@ -100,7 +85,7 @@ class Coordinator:
         self.dropped: set[str] = set()
         self.groups: dict[str, Group] = {}
         self.admitted: set[Key] = set()
-        self.verified: dict[str, tuple[str, CodeRevision, VerificationReport]] = {}
+        self.verified: dict[str, GeneratedRevision] = {}  # by plan
         self.trials = self.fits = 0
         self.reason = "every proposal was evaluated"
         self.earlier = store.state()[2]
@@ -128,7 +113,7 @@ class Coordinator:
                 self.store.set_state("interrupted", "the coordinator raised", self.elapsed)
                 raise
         self.store.set_state(state, self.reason, self.elapsed)
-        self._emit("run-ended")
+        self.session.emit("run-ended")
 
     def _loop(self, pool: ThreadPoolExecutor) -> RunState:
         workers = self.request.execution.workers
@@ -203,7 +188,9 @@ class Coordinator:
             report = verify(source, plan)
             if not report.admitted:
                 raise ValueError(f"the source of plan {name} failed: {report}")
-            self.verified[name] = (source, revision, report)
+            self.verified[name] = GeneratedRevision(
+                revision=revision, source=source, verification=report
+            )
         elif name not in self.generating.values():
             if (broker := self.broker) is None:
                 raise ValueError("generation by an LLM needs a broker")
@@ -226,17 +213,13 @@ class Coordinator:
         if (accepted := generation.accepted) is None:
             self.search.drop(generation.plan)
         else:
-            self.verified[generation.plan] = (
-                accepted.source,
-                accepted.revision,
-                accepted.verification,
-            )
+            self.verified[generation.plan] = accepted
 
     def _generated(self, generation: Generation) -> None:
         """Commit how generation ended, then admit or release the proposals it held up."""
         if generation.failure is None or generation.failure.kind != "cancelled":
             self.store.commit({f"generation/{generation.plan}": generation})
-            self._emit("generation-ended", generation.plan)
+            self.session.emit("generation-ended", generation.plan)
         self._accept(generation)
         held = [p for p in self.waiting if p.plan.fingerprint == generation.plan]
         self.waiting = [p for p in self.waiting if p.plan.fingerprint != generation.plan]
@@ -246,48 +229,42 @@ class Coordinator:
     def _enter(self, proposal: Proposal) -> None:
         """Commit a configuration with its whole seed group and queue its fits."""
         plan = proposal.plan
-        source, revision, report = self.verified[plan.fingerprint]
-        if revision.origin != "template" and self.backend.image is None:
+        factory = self.verified[plan.fingerprint]
+        if factory.revision.origin != "template" and self.session.backend.image is None:
             raise ValueError(UNTRUSTED)
         configuration = Configuration(
             plan=plan.fingerprint,
-            revision=revision.fingerprint,
-            verification=report.fingerprint,
+            revision=factory.revision.fingerprint,
+            verification=factory.verification.fingerprint,
             bindings=proposal.bindings,
         )
         trials = trial_specs(configuration, plan, self.identities, self.request.seeds)
-        self.store.put_artifact(source.encode())
-        self.store.admit(configuration, trials, (plan, revision, report))
+        self.store.put_artifact(factory.source.encode())
+        self.store.admit(configuration, trials, (plan, factory.revision, factory.verification))
         self._join(configuration, trials, plan)
         self.queue.extend(
-            Task(configuration.fingerprint, trial, fold, source)
+            Task(configuration.fingerprint, trial, fold, factory.source)
             for trial in trials
             for fold in range(len(self.partition.folds))
         )
-        self._emit("configuration-admitted", configuration.fingerprint)
+        self.session.emit("configuration-admitted", configuration.fingerprint)
 
     def _dispatch(self, pool: ThreadPoolExecutor, task: Task) -> None:
         attempt_id = self.store.start(task.trial.fingerprint, task.fold)
         self.fits += 1
-        self._emit("attempt-started", attempt_id)
+        self.session.emit("attempt-started", attempt_id)
         workspace = self.store.workspace(attempt_id)
-        fold, columns = self.partition.folds[task.fold], self.request.columns
-        train = list(fold.train)
-        Job(
-            source=task.source,
-            bindings=task.trial.bindings + task.trial.seeds,
-            columns=columns,
-            probabilities=METRICS[self.request.evaluation.metric].needs_probabilities,
-        ).write(
+        fold, features = self.partition.folds[task.fold], self.session.features
+        self.session.job(task.source, task.bindings).write(
             workspace,
-            train=self.features.iloc[train],
-            labels=self.target.iloc[train] if isinstance(self.target, pd.Series) else None,
-            features=self.features.iloc[list(fold.validation)],
+            train=features.iloc[list(fold.train)],
+            labels=self.session.labels(fold.train),
+            features=features.iloc[list(fold.validation)],
         )
         seconds = self.request.execution.max_fit_time
         if (limit := self.request.budget.max_time) is not None:
             seconds = min(seconds, max(limit - self.elapsed, 0))
-        future = pool.submit(self.backend.execute, workspace, seconds, self.cancel)
+        future = pool.submit(self.session.backend.execute, workspace, seconds, self.cancel)
         self.active[future] = (attempt_id, task)
 
     def _collect(self) -> None:
@@ -303,14 +280,8 @@ class Coordinator:
                 outcome = future.result()
             except Exception as error:
                 outcome = Failure(kind="infrastructure-failure", message=repr(error))
-            if not isinstance(outcome, Failure):
-                outcome = confirm_bindings(outcome, task.trial.bindings + task.trial.seeds)
-            if not isinstance(outcome, Failure):
-                rows = self.partition.folds[task.fold].validation
-                metric = self.request.evaluation.metric
-                judged = judge_output(metric, self.target, rows, self.partition.classes, outcome)
-            else:
-                judged = outcome
+            rows = self.partition.folds[task.fold].validation
+            judged = self.session.judge(confirmed(outcome, task.bindings), rows)
             if isinstance(judged, Failure):
                 self.store.fail(attempt_id, self._failed_state(judged), judged)
                 self._after_failure(task)
@@ -318,9 +289,8 @@ class Coordinator:
                 self.store.succeed(attempt_id, judged)
                 self._scored(task.configuration, task.trial.fingerprint, task.fold, judged.score)
             self.store.discard_workspace(attempt_id)
-            self._emit(
-                "attempt-failed" if isinstance(judged, Failure) else "attempt-succeeded", attempt_id
-            )
+            failed = isinstance(judged, Failure)
+            self.session.emit("attempt-failed" if failed else "attempt-succeeded", attempt_id)
 
     def _join(
         self, configuration: Configuration, trials: Sequence[TrialSpec], plan: PipelinePlan
@@ -397,16 +367,6 @@ class Coordinator:
                 self._drop(configuration.fingerprint)
             else:
                 self.queue.extend(tasks)
-
-    def _emit(self, kind: EventKind, subject: str = "") -> None:
-        notify(self.observer, Event(kind=kind, directory=self.store.directory, subject=subject))
-
-
-def confirm_bindings(outcome: Success, expected: tuple[Binding, ...]) -> Outcome:
-    """Accept output only from an estimator observed with exactly the requested values."""
-    if outcome.observed == expected:
-        return outcome
-    return Failure(kind="code-defect", message="the worker did not confirm the trial's bindings")
 
 
 def abandon_running(store: RunStore) -> None:

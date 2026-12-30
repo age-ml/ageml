@@ -43,7 +43,12 @@ class VerificationReport(Record):
 
     @property
     def admitted(self) -> bool:
-        return all(item.outcome == "pass" for item in self.properties)
+        return not self.findings
+
+    @property
+    def findings(self) -> tuple[str, ...]:
+        """What stands in the way of admission."""
+        return tuple(f"{p.name}: {p.detail}" for p in self.properties if p.outcome != "pass")
 
 
 class _Finding(Exception):

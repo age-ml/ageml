@@ -4,17 +4,13 @@ Every step commits a write-once record before the next one starts:
 selection -> final-model -> test-started -> final-evaluation.
 """
 
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from pathlib import Path
-from threading import Event as Flag
 
-import pandas as pd
 from pydantic import ValidationError
 
-from ageml.components import METRICS
 from ageml.domain import (
     CodeRevision,
-    Configuration,
     EligibleConfiguration,
     Failure,
     FinalEvaluation,
@@ -23,14 +19,14 @@ from ageml.domain import (
     Outcome,
     Partition,
     PipelinePlan,
+    ScoreRole,
     SelectionRecord,
     TestAccess,
 )
-from ageml.evaluation import judge_output, reference
-from ageml.execution import FILE_MODEL, FILE_OUTCOME, OUTCOME, Backend, Job, Mode
+from ageml.execution import FILE_MODEL, FILE_OUTCOME, OUTCOME, Job, Mode
 from ageml.pipelines import assign_seeds
 from ageml.runs.reports import ConfigurationReport, Request, best_configuration, fold_status
-from ageml.runs.store import RunStore
+from ageml.runs.session import Session, confirmed
 
 TEST_WORKSPACE = "final-test"
 
@@ -61,21 +57,9 @@ def select(
 class Finalizer:
     """Continues finalization from whatever step was last committed."""
 
-    def __init__(
-        self,
-        store: RunStore,
-        request: Request,
-        data: pd.DataFrame,
-        partition: Partition,
-        backend: Backend,
-        cancel: Flag,
-        emit: Callable[[str], None],
-    ) -> None:
-        self.store, self.request, self.partition = store, request, partition
-        self.backend, self.cancel, self.emit = backend, cancel, emit
-        positional = data.reset_index(drop=True)
-        self.features = positional[list(request.columns.features)]
-        self.target = reference(positional, request.columns, request.task, partition)
+    def __init__(self, session: Session) -> None:
+        self.session, self.store = session, session.store
+        self.request, self.partition = session.request, session.partition
 
     def run(self, configurations: Sequence[ConfigurationReport]) -> None:
         selection = self.store.find("selection", SelectionRecord)
@@ -84,7 +68,7 @@ class Finalizer:
             if selection is None:
                 return
             self.store.commit({"selection": selection})
-            self.emit("winner-selected")
+            self.session.emit("winner-selected")
         model = self.store.find("final-model", FinalModel) or self._refit(selection)
         if model is None or model.artifact is None:
             return
@@ -96,45 +80,32 @@ class Finalizer:
             outcome = self._test(selection, model.artifact, model.fingerprint)
         self.store.commit({"final-evaluation": self._evaluate(model, outcome)})
         self.store.discard_workspace(TEST_WORKSPACE)
-        self.emit("test-ended")
+        self.session.emit("test-ended")
 
     def _job(self, selection: SelectionRecord, mode: Mode) -> Job:
         winner = next(c for c in self.store.configurations() if c.fingerprint == selection.winner)
-        return Job(
-            mode=mode,
-            source=self._source(winner),
-            bindings=winner.bindings + selection.seeds,
-            columns=self.request.columns,
-            probabilities=METRICS[selection.metric].needs_probabilities,
-        )
-
-    def _source(self, winner: Configuration) -> str:
         revision = self.store.get_object(winner.revision, CodeRevision)
         self.store.get_object(winner.plan, PipelinePlan)  # verifies the plan is intact
-        return self.store.get_artifact(revision.source_digest).decode()
+        source = self.store.get_artifact(revision.source_digest).decode()
+        return self.session.job(source, winner.bindings + selection.seeds, mode)
 
     def _refit(self, selection: SelectionRecord) -> FinalModel | None:
         """Fit the frozen configuration on every development row, retrying only lost workers."""
-        subject, rows = selection.fingerprint, list(self.partition.development)
+        subject, rows = selection.fingerprint, self.partition.development
         limit = self.request.execution.max_attempts
-        while not self.cancel.is_set():
+        while not self.session.cancel.is_set():
             attempt_id = self.store.start(subject, fold=0)
             workspace = self.store.workspace(attempt_id)
             job = self._job(selection, "refit")
-            labels = self.target.iloc[rows] if isinstance(self.target, pd.Series) else None
-            job.write(workspace, train=self.features.iloc[rows], labels=labels)
-            outcome = self.backend.execute(
-                workspace, self.request.execution.max_fit_time, self.cancel
-            )
-            if not isinstance(outcome, Failure) and outcome.observed != job.bindings:
-                message = "the worker did not confirm the selected bindings"
-                outcome = Failure(kind="code-defect", message=message)
+            train = self.session.features.iloc[list(rows)]
+            job.write(workspace, train=train, labels=self.session.labels(rows))
+            outcome = confirmed(self._execute(workspace), job.bindings)
             if not isinstance(outcome, Failure):
                 artifact = self.store.put_artifact((workspace / FILE_MODEL).read_bytes())
                 model = FinalModel(selection=subject, artifact=artifact)
                 self.store.succeed(attempt_id, None, {"final-model": model})
                 self.store.discard_workspace(attempt_id)
-                self.emit("model-frozen")
+                self.session.emit("model-frozen")
                 return model
             cancelled = outcome.kind == "cancelled"
             self.store.fail(attempt_id, "cancelled" if cancelled else "failed", outcome)
@@ -152,10 +123,14 @@ class Finalizer:
         workspace = self.store.workspace(TEST_WORKSPACE)
         self._job(selection, "predict").write(
             workspace,
-            features=self.features.iloc[list(self.partition.test)],
+            features=self.session.features.iloc[list(self.partition.test)],
             model=self.store.get_artifact(artifact),
         )
-        return self.backend.execute(workspace, self.request.execution.max_fit_time, self.cancel)
+        return self._execute(workspace)
+
+    def _execute(self, workspace: Path) -> Outcome:
+        seconds = self.request.execution.max_fit_time
+        return self.session.backend.execute(workspace, seconds, self.session.cancel)
 
     def _recovered(self) -> Outcome:
         file: Path = self.store.workspace_path(TEST_WORKSPACE) / FILE_OUTCOME
@@ -168,18 +143,8 @@ class Finalizer:
     def _evaluate(self, model: FinalModel, outcome: Outcome) -> FinalEvaluation:
         lineage = self.store.find("lineage", Lineage)
         exposed = lineage is not None and lineage.test_exposed
-        judged = (
-            outcome
-            if isinstance(outcome, Failure)
-            else judge_output(
-                self.request.evaluation.metric,
-                self.target,
-                self.partition.test,
-                self.partition.classes,
-                outcome,
-                role="post-hoc-test" if exposed else "test",
-            )
-        )
+        role: ScoreRole = "post-hoc-test" if exposed else "test"
+        judged = self.session.judge(outcome, self.partition.test, role)
         if isinstance(judged, Failure):
             status = "interrupted" if judged.kind == "cancelled" else "failed"
             return FinalEvaluation.model_validate(

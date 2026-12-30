@@ -44,10 +44,13 @@ class LLM(Record):
         return self
 
 
+type Purpose = Literal["generation", "repair", "judgment", "preference"]
+
+
 class LLMRequest(Record):
     """Everything that determines one request, including the prompt template's identity."""
 
-    purpose: Literal["generation", "repair", "judgment", "preference"]
+    purpose: Purpose
     subject: str  # the plan, rule or specification it is about
     llm: LLM
     prompt: str

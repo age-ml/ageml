@@ -30,7 +30,7 @@ from ageml.evaluation import aggregate
 from ageml.llm import LLM, Exchange
 from ageml.pipelines import Generation, VerificationReport
 from ageml.planning import PlanningReport
-from ageml.runs.store import AttemptReport, RunState, RunStore
+from ageml.runs.store import SEARCHED, AttemptReport, RunState, RunStore
 from ageml.search import Proposal
 from ageml.specification import (
     Budget,
@@ -59,6 +59,12 @@ class Request(Record):
     generation: GenerationPolicy = GenerationPolicy()
     llm: LLM | None = None
     explicit: tuple[Proposal, ...] = ()
+
+    @classmethod
+    def of(cls, spec: Specification) -> "Request":
+        """What a specification says about execution, which is all but its pipelines."""
+        shared = cls.model_fields.keys() & Specification.model_fields.keys()
+        return cls.model_validate({name: getattr(spec, name) for name in shared})
 
 
 class TrialReport(Record):
@@ -114,7 +120,7 @@ class RunReport(Record):
         """Nothing is left to do: tested, failed to refit, or finished without a winner."""
         if self.final_model is not None and self.final_model.failure is not None:
             return True
-        searched = self.state in ("complete", "budget-exhausted")
+        searched = self.state in SEARCHED
         return self.final_evaluation is not None or (searched and self.best is None)
 
 

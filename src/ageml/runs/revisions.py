@@ -12,6 +12,8 @@ from ageml.components import require_metric
 from ageml.domain import (
     CodeRevision,
     Configuration,
+    DataArtifact,
+    DatasetSnapshot,
     Environment,
     Failure,
     FoldResult,
@@ -23,11 +25,11 @@ from ageml.domain import (
     TrialSpec,
     digest,
 )
-from ageml.evaluation import Reference, judge_output
+from ageml.evaluation import Reference, judge_output, reference
+from ageml.execution import Backend
 from ageml.pipelines import (
     GeneratedRevision,
     Generation,
-    render,
     unhandled_missing,
     validate_plan,
     verify,
@@ -41,35 +43,14 @@ from ageml.planning import (
     resolve,
     slots,
 )
-from ageml.runs.reports import Request, RunReport, TrialReport, fold_status
-from ageml.runs.store import AttemptReport
+from ageml.runs.edits import Edit, current_revision, known_plans
+from ageml.runs.lifecycle import commit, environment, retained_data
+from ageml.runs.reports import Request, RunReport, TrialReport, fold_status, read_run
+from ageml.runs.session import UNTRUSTED
+from ageml.runs.store import AttemptReport, RunStore
 from ageml.runs.trials import Identities, trial_specs
 from ageml.search import Proposal
 from ageml.specification import Budget, Specification, plan_defects
-
-FILE_SOURCE, FILE_PLAN, FILE_BASE = "pipeline.py", "plan.json", "base.json"
-
-
-class EditBase(Record):
-    """Which pipeline of which run a person started from."""
-
-    run_id: str
-    plan: str
-
-
-@dataclass(frozen=True)
-class Edit:
-    base: EditBase
-    source: str
-    plan: PipelinePlan
-
-    @classmethod
-    def read(cls, folder: Path) -> "Edit":
-        return cls(
-            EditBase.model_validate_json((folder / FILE_BASE).read_text(encoding="utf-8")),
-            (folder / FILE_SOURCE).read_text(encoding="utf-8"),
-            PipelinePlan.model_validate_json((folder / FILE_PLAN).read_text(encoding="utf-8")),
-        )
 
 
 class Rework(Record):
@@ -136,26 +117,6 @@ class Draft:
         current = [a.current for a in self.admissions]
         current += [g.accepted for g in self.generations if g.accepted is not None]
         return all(item.revision.origin == "template" for item in current)
-
-
-def current_revision(report: RunReport, plan: PipelinePlan) -> GeneratedRevision:
-    """The latest source of a plan, even one that was rejected."""
-    name = plan.fingerprint
-    for generation in report.generations:
-        if generation.plan == name and generation.revisions:
-            return generation.revisions[-1]
-    for c in report.configurations:
-        if c.configuration.plan == name:
-            return GeneratedRevision(
-                revision=c.revision, source=c.source, verification=c.verification
-            )
-    source, revision = render(plan)
-    return GeneratedRevision(revision=revision, source=source, verification=verify(source, plan))
-
-
-def known_plans(report: RunReport) -> dict[str, PipelinePlan]:
-    plans = [planned.plan for planned in report.planning.plans] if report.planning else []
-    return {p.fingerprint: p for p in [*plans, *(e.plan for e in report.request.explicit)]}
 
 
 def draft(
@@ -265,10 +226,7 @@ def _edited(report: RunReport, edit: Edit) -> tuple[PlanningReport | None, Gener
 
 
 def _require_admitted(item: GeneratedRevision) -> None:
-    findings = [
-        f"{p.name}: {p.detail}" for p in item.verification.properties if p.outcome != "pass"
-    ]
-    if findings:
+    if findings := item.verification.findings:
         raise ValueError(
             "the source does not match its plan; correct it, or revise the plan as well\n"
             + "\n".join(findings)
@@ -371,3 +329,48 @@ def _rescore(
         return "its predictions do not reproduce its score"
     rescored = judge_output(metric, target, rows, split.classes, output)
     return rescored.message if isinstance(rescored, Failure) else rescored
+
+
+def open_draft(
+    directory: Path, edit: Path | None, metric: str | None, backend: Backend | None
+) -> tuple[RunStore, Draft, Environment]:
+    """Draft a revision of a stored run, which must be free and able to run in this environment."""
+    store = RunStore.open(Path(directory))
+    with store.exclusive():
+        report = read_run(store.directory)
+        request = report.request
+        target = reference(retained_data(store), request.columns, request.task, report.partition)
+    current = environment(report.environment.threads, backend)
+    changes = Edit.read(edit) if edit is not None else None
+    drafted = draft(report, target, current, edit=changes, metric=metric)
+    if not drafted.trusted and current.image is None:
+        raise ValueError(UNTRUSTED)
+    return store, drafted, current
+
+
+def derive(
+    source: RunStore, drafted: Draft, environment: Environment, runs_dir: Path | None
+) -> RunStore:
+    """Commit a drafted run beside the original, with the evidence it keeps."""
+    records: dict[str, Record | None] = {
+        "request": drafted.request,
+        "dataset": source.load("dataset", DatasetSnapshot),
+        "partition": source.load("partition", Partition),
+        "environment": environment,
+        "lineage": drafted.lineage,
+        "specification": drafted.specification,
+        "planning": drafted.planning,
+        **{f"generation/{g.plan}": g for g in drafted.generations},
+    }
+    data = source.get_artifact(source.load("data", DataArtifact).digest)
+    present = {role: record for role, record in records.items() if record is not None}
+    store = commit(runs_dir or source.directory.parent, data, present)
+    for exchange in source.exchanges():
+        store.add_exchange(exchange)
+    for proposal in drafted.proposals:
+        store.add_proposal(proposal)
+    for item in drafted.admissions:
+        store.put_artifact(item.current.source.encode())
+        uses = (item.plan, item.current.revision, item.current.verification)
+        store.admit(item.configuration, item.trials, uses, item.attempts)
+    return store

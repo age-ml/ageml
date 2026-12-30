@@ -1,6 +1,7 @@
 """Access to language models: what is asked and answered, and the broker that does it."""
 
 from ageml.llm.broker import Broker, Journal
+from ageml.llm.prompts import prompted
 from ageml.llm.providers import ProviderError
 from ageml.llm.records import (
     LLM,
@@ -23,4 +24,5 @@ __all__ = [
     "LLMFailureKind",
     "LLMRequest",
     "ProviderError",
+    "prompted",
 ]

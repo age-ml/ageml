@@ -10,9 +10,10 @@ from typing import Literal
 import pandas as pd
 
 from ageml.domain import DataProfile, PipelinePlan, Record
+from ageml.llm import Ask
 from ageml.pipelines import build_plan, unhandled_missing, validate_plan
-from ageml.planning.judgments import Judgment
-from ageml.planning.prioritization import Advice, Preference
+from ageml.planning.judgments import Judgment, assess, resolve
+from ageml.planning.prioritization import Advice, Preference, advise
 from ageml.planning.rules import Outcome, admissible, data_holds, judge
 from ageml.planning.solver import _Deadline, _Solver
 from ageml.specification import Specification
@@ -64,6 +65,20 @@ def profile(spec: Specification, development: pd.DataFrame) -> DataProfile:
         classes=None if shares is None else len(shares),
         minority_fraction=None if shares is None else float(shares.min()),
     )
+
+
+def propose(spec: Specification, development: pd.DataFrame, ask: Ask | None) -> PlanningReport:
+    """Enumerate plans, after a model has judged conditions and, if wanted, given preferences."""
+    facts = profile(spec, development)
+    if ask is None or spec.llm is None:
+        return enumerate_plans(spec, facts)
+    judgments = assess(spec, facts, spec.llm, ask)
+    advice = None
+    if spec.search.prioritizer == "llm":
+        advice = advise(spec, facts, spec.llm, ask)
+    preferences = advice.answer.preferences if advice and advice.answer else ()
+    report = enumerate_plans(resolve(spec, judgments), facts, preferences)
+    return report.model_copy(update={"judgments": judgments, "advice": advice})
 
 
 def enumerate_plans(
