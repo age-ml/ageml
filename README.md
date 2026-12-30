@@ -26,8 +26,9 @@ In a terminal it asks about what is in doubt; `ageml inspect --save FILE` keeps 
 `--dataset FILE`. [Correct what it got wrong](docs/specification.md#dataset) with options such as
 `--task`, `--numeric` and `--ignored`. Without a target, name a task: `--task clustering`.
 
-To decide what a pipeline may contain, write a specification. It names no dataset, so it can serve
-many:
+`ageml inspect --save-spec FILE` exports the specification for your data, with every parameter range
+to edit. To decide yourself what a pipeline may contain, write one. It names no dataset, so it can
+serve many:
 
 ~~~yaml
 version: 1

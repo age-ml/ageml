@@ -178,16 +178,22 @@ def _validate(invocation: Invocation) -> int:
 
 
 def _inspect(invocation: Invocation) -> int:
-    from ageml.specification import dump_inputs
+    from ageml.specification import dump_inputs, dump_specification
 
-    file = invocation.arguments.save
-    if file is not None and file.exists():
-        raise ValueError(f"{file} already exists; name a new file")
+    arguments = invocation.arguments
+    wanted = {arguments.save: dump_inputs, arguments.save_spec: dump_specification}
+    if arguments.save is not None and arguments.save == arguments.save_spec:
+        raise ValueError("--save and --save-spec need two files")
+    for file in wanted:
+        if file is not None and file.exists():
+            raise ValueError(f"{file} already exists; name a new file")
     _, bound = invocation.dataset()
-    if file is not None:
-        with file.open("x", encoding="utf-8", newline="\n") as stream:
-            stream.write(dump_inputs(bound))
-        print(f"saved: {file}")
+    for file, dump in wanted.items():
+        if file is not None:
+            text = dump(bound)
+            with file.open("x", encoding="utf-8", newline="\n") as stream:
+                stream.write(text)
+            print(f"saved: {file}")
     return 0
 
 

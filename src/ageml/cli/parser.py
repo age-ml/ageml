@@ -38,6 +38,12 @@ def build_parser() -> argparse.ArgumentParser:
     inspect.add_argument(
         "--save", type=Path, metavar="FILE", help="write the answers for --dataset; a new YAML file"
     )
+    inspect.add_argument(
+        "--save-spec",
+        type=Path,
+        metavar="FILE",
+        help="write the specification that applies, for --spec, with every range to edit",
+    )
     for command in (inspect, plan, run):
         command.add_argument(
             "--spec",

@@ -61,10 +61,17 @@ def describe(name: str) -> Iterator[str]:
         yield "  parameters:      none"
         return
     yield "  parameters:"
-    accepted = {key: _accepted(kind) for key, kind in item.parameters.items()}
-    wide, wider = max(map(len, accepted)), max(map(len, accepted.values()))
-    for key, values in accepted.items():
-        yield f"    {key:<{wide}}  {values:<{wider}}  default {_default(item, key)}"
+    listed = list(parameters(chosen))
+    wide, wider = (max(len(row[column]) for row in listed) for column in (0, 1))
+    for key, values, default in listed:
+        yield f"    {key:<{wide}}  {values:<{wider}}  default {default}"
+
+
+def parameters(candidate_id: str) -> Iterator[tuple[str, str, str]]:
+    """Each parameter that can be set, what it accepts and its default."""
+    item = COMPONENTS[candidate_id]
+    for name, kind in item.parameters.items():
+        yield name, _accepted(kind), _default(item, name)
 
 
 def _kind(item: Component) -> str:

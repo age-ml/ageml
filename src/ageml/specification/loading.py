@@ -1,6 +1,5 @@
 """Strict loading of specifications and dataset inputs from YAML."""
 
-import io
 from collections.abc import Mapping
 from pathlib import Path
 from types import MappingProxyType
@@ -16,7 +15,7 @@ from ruamel.yaml.error import MarkedYAMLError, YAMLError
 from ageml.domain import Record
 from ageml.resources import FILE_DEFAULT_SPECIFICATION
 from ageml.specification.defects import Issue, SpecificationError, defects
-from ageml.specification.records import BoundSpecification, Inputs, Specification, as_tuples
+from ageml.specification.records import Inputs, Specification, as_tuples
 
 # Mistakes that deserve more than "not permitted".
 GIVEN = {
@@ -44,25 +43,6 @@ def load_specification(
 def load_inputs(source: str | Path) -> Inputs:
     """Load what is known about a dataset from YAML text, or from a file given as a Path."""
     return _validated(Inputs, _document(source))
-
-
-def dump_inputs(bound: BoundSpecification) -> str:
-    """The inputs of a completed specification as YAML, with what was guessed as comments."""
-    known = {"task": bound.task, **bound.columns.model_dump(mode="json")}
-    buffer = io.StringIO()
-    yaml = YAML(typ="safe", pure=True)
-    yaml.sort_base_mapping_type_on_output = False  # type: ignore[assignment]
-    yaml.default_flow_style = False
-    yaml.allow_unicode = True
-    yaml.dump({name: value for name, value in known.items() if value}, buffer)
-    guesses = [
-        f"#   {item.path.partition('.')[2]!r}: {item.answer}, or maybe {item.alternative}"
-        f" ({item.reason})\n"
-        for item in bound.inferred
-        if item.source == "guess"
-    ]
-    heading = "# Guessed; move a column to correct it:\n" if guesses else ""
-    return "".join([heading, *guesses, buffer.getvalue()])
 
 
 def _document(source: str | Path) -> Any:

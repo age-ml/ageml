@@ -9,8 +9,9 @@ from ageml.specification.defects import (
     plan_defects,
     preflight,
 )
+from ageml.specification.dumping import dump_inputs, dump_specification
 from ageml.specification.inspection import Decider, infer
-from ageml.specification.loading import dump_inputs, load_inputs, load_specification
+from ageml.specification.loading import load_inputs, load_specification
 from ageml.specification.policies import Budget, Execution, GenerationPolicy, SearchPolicy, Seeds
 from ageml.specification.records import (
     Block,
@@ -54,6 +55,7 @@ __all__ = [
     "bind",
     "data_defects",
     "dump_inputs",
+    "dump_specification",
     "infer",
     "is_numeric",
     "load_inputs",

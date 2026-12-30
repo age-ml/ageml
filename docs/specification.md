@@ -108,7 +108,17 @@ categorical: [season]
 ignored: [dteday]
 ~~~
 
-`--dataset bikes.yaml` then replaces the questions in `plan` and `run`. Options outrank the file,
+To edit what will be tried, export the specification too. It is the one of `--spec`, or the default
+one, reduced to what applies to the dataset, with the metric filled in and, as comments, the
+parameters it leaves at their defaults:
+
+~~~console
+$ ageml inspect --data bikes.csv --target cnt --save bikes.yaml --save-spec bikes-spec.yaml
+$ $EDITOR bikes-spec.yaml   # change ranges, remove candidates, uncomment parameters
+$ ageml run --data bikes.csv --dataset bikes.yaml --spec bikes-spec.yaml
+~~~
+
+`--dataset bikes.yaml` replaces the questions in `plan` and `run`. Options outrank the file,
 and columns that neither mentions are inferred. From Python, `inspect` takes a function that
 [answers the questions](api.md).
 

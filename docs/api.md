@@ -30,7 +30,8 @@ report = api.run(data, bound)
 ~~~
 
 `load_inputs(path)` and `dump_inputs(bound)`, from `ageml.specification`, read and write the file
-that `--dataset` takes.
+that `--dataset` takes, and `dump_specification(bound)` writes the specification that applies to the
+dataset, to be edited.
 
 ## Operations
 
