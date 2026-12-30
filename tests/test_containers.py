@@ -70,6 +70,9 @@ def test_a_container_run_never_continues_outside_its_image(
     with pytest.raises(ValueError, match="environment changed"):
         api.finalize(report.directory)
     assert api.finalize(report.directory, backend=backend).final_evaluation is not None
+    with pytest.raises(ValueError, match="--image"):  # nor is its model loaded outside
+        api.predict(report.directory, numeric_frame)
+    assert len(api.predict(report.directory, numeric_frame, backend=backend)) == len(numeric_frame)
 
 
 PROBE = """
