@@ -8,8 +8,9 @@ from threading import Event as Flag
 import pandas as pd
 
 from ageml.api import run
-from ageml.backends import LocalBackend, Outcome
-from ageml.runtime import Event
+from ageml.domain import Outcome
+from ageml.execution import LocalBackend
+from ageml.runs import Event
 from ageml.specification import load_specification
 
 

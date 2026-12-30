@@ -8,11 +8,9 @@ import pytest
 from builders import example_plan, make_specification
 
 from ageml import api
-from ageml.backends import Failure, LocalBackend, Outcome
-from ageml.compilation import render
-from ageml.domain import PipelinePlan
-from ageml.verification import verify
-from ageml.worker import Job
+from ageml.domain import Failure, Outcome, PipelinePlan
+from ageml.execution import Job, LocalBackend
+from ageml.pipelines import render, verify
 
 PLAN = example_plan()
 SOURCE = render(PLAN)[0]
@@ -93,7 +91,7 @@ def test_each_revision_is_verified_once_and_reported(
         calls.append(source)
         return verify(source, plan)
 
-    monkeypatch.setattr("ageml.runtime.verify", counting)
+    monkeypatch.setattr("ageml.runs.coordinator.verify", counting)
     spec = make_specification({"alpha": [0.1, 1.0, 10.0]}, seeds=[0, 1])
     report = api.run(numeric_frame, spec, runs_dir=tmp_path, finalize=False)
     assert len(calls) == 1

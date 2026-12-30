@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pandas as pd
 
-from ageml.backends import Outcome, Success
-from ageml.worker import FILE_MODEL, Job
+from ageml.domain import Outcome, Success
+from ageml.execution import FILE_MODEL, Job
 
 
 class ScoringBackend:

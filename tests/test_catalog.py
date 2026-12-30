@@ -13,15 +13,15 @@ from sklearn.metrics import r2_score
 from threadpoolctl import threadpool_limits
 
 from ageml.api import run
-from ageml.compilation import assign_seeds, render, validate_plan
+from ageml.components import COLUMN_TRANSFORMER, COMPONENTS, canonical_value
+from ageml.components.registry import Component
 from ageml.domain import Binding, Choices, ColumnRoles, ParameterKey, PipelinePlan, PlanNode
+from ageml.execution.worker import build, observe
 from ageml.factory import BuildContext
+from ageml.pipelines import assign_seeds, render, validate_plan, verify
 from ageml.planning import enumerate_plans, profile
-from ageml.registry import COLUMN_TRANSFORMER, COMPONENTS, Component, canonical_value
 from ageml.resources import DIR_EXAMPLES
 from ageml.specification import load_specification
-from ageml.verification import verify
-from ageml.worker import build, observe
 
 type Values = dict[str, tuple[list[Any], list[Any]]]  # accepted and rejected
 

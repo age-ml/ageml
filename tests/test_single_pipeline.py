@@ -8,19 +8,20 @@ import pandas as pd
 import pytest
 
 from ageml.api import RunReport, load_run, run_plan
-from ageml.backends import Backend, LocalBackend, Outcome
 from ageml.domain import (
     Binding,
     Choices,
     ColumnRoles,
     EvaluationPlan,
     FoldResult,
+    Outcome,
     ParameterDomain,
     ParameterKey,
     PipelinePlan,
     PlanNode,
 )
-from ageml.reports import TrialReport
+from ageml.execution import Backend, LocalBackend
+from ageml.runs.reports import TrialReport
 
 STRATEGY = ParameterKey(node_id="imputer", candidate_id="simple_imputer@1", name="strategy")
 MAX_ITER = ParameterKey(node_id="classifier", candidate_id="logistic_regression@1", name="max_iter")

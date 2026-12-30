@@ -19,11 +19,10 @@ from scoring import ScoringBackend
 
 from ageml import api
 from ageml.api import RunReport, export_run, load_run
-from ageml.backends import Failure, LocalBackend, Outcome, Success
-from ageml.domain import ColumnRoles
-from ageml.runtime import Event
-from ageml.store import ConflictError, RunStore, StoreLockedError
-from ageml.worker import Job
+from ageml.domain import ColumnRoles, Failure, Outcome, Success
+from ageml.execution import Job, LocalBackend
+from ageml.runs import Event, RunStore
+from ageml.runs.store import ConflictError, StoreLockedError
 
 ALPHAS = [0.1, 1.0, 10.0]
 # These tests observe the search alone; finalization has its own suite.
@@ -209,7 +208,7 @@ def test_elapsed_deadline_interrupts_without_failing_trials(
     numeric_frame: pd.DataFrame, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # Every look at this clock takes a second; the real one of Windows advances in coarse steps.
-    monkeypatch.setattr("ageml.runtime.time.monotonic", count().__next__)
+    monkeypatch.setattr("ageml.runs.coordinator.time.monotonic", count().__next__)
     spec = make_specification({"alpha": ALPHAS}, budget={"max_time": 0.5})
     backend = FakeBackend()
     report = run(numeric_frame, spec, runs_dir=tmp_path, backend=backend)

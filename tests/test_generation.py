@@ -14,13 +14,13 @@ from builders import example_plan, make_specification
 from scripted import LLM_SETTINGS, ScriptedBroker
 
 from ageml import api
-from ageml.backends import LocalBackend, Outcome
-from ageml.compilation import fill, render
-from ageml.domain import PipelinePlan
-from ageml.generation import generate
+from ageml.components import component
+from ageml.domain import Outcome, PipelinePlan
+from ageml.execution import LocalBackend
 from ageml.llm import LLM, Completion, LLMFailure, LLMRequest
-from ageml.registry import component
-from ageml.runtime import Event
+from ageml.pipelines import generate, render
+from ageml.pipelines.compilation import fill
+from ageml.runs import Event
 from ageml.specification import Specification, SpecificationError
 
 BROKEN = "os.getcwd()"

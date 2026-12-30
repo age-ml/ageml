@@ -8,12 +8,12 @@ import pandas as pd
 import pytest
 
 from ageml import api
+from ageml.components import COMPONENTS, METRICS
 from ageml.domain import ColumnRoles, EvaluationPlan, Partition, Success
 from ageml.evaluation import judge_output, partition, reference
-from ageml.registry import COMPONENTS, METRICS
+from ageml.pipelines import verify
 from ageml.resources import DIR_EXAMPLES
 from ageml.specification import Specification, SpecificationError, load_specification
-from ageml.verification import verify
 
 COLUMNS = ColumnRoles(numeric=("a", "b"), categorical=("kind",), ignored=("truth",))
 CLUSTERERS = [name for name, item in COMPONENTS.items() if item.estimates == "clustering"]

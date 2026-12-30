@@ -17,10 +17,10 @@ from scripted import LLM_SETTINGS, ScriptedBroker
 from ageml import api
 from ageml.__main__ import main
 from ageml.api import RunReport
-from ageml.backends import Failure, LocalBackend
-from ageml.compilation import render
-from ageml.domain import PipelinePlan
-from ageml.runtime import Event
+from ageml.domain import Failure, PipelinePlan
+from ageml.execution import LocalBackend
+from ageml.pipelines import render
+from ageml.runs import Event
 from ageml.specification import Specification
 
 IMPUTER = {"id": "imputer", "candidates": [{"use": "simple_imputer@1"}]}

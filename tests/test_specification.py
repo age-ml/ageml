@@ -9,8 +9,8 @@ from typing import Any
 import pytest
 from ruamel.yaml import YAML
 
+from ageml.components import COMPONENTS, canonical_value
 from ageml.domain import Choices
-from ageml.registry import COMPONENTS, canonical_value
 from ageml.resources import DIR_EXAMPLES
 from ageml.specification import Specification, SpecificationError, load_specification
 

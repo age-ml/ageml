@@ -11,9 +11,8 @@ from scoring import ScoringBackend
 
 from ageml import api
 from ageml.__main__ import main
-from ageml.runtime import Event
-from ageml.settings import Seeds
-from ageml.specification import Specification, SpecificationError
+from ageml.runs import Event
+from ageml.specification import Seeds, Specification, SpecificationError
 
 GRID = {"alpha": [1.0, 100.0]}
 

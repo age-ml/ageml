@@ -18,7 +18,7 @@ from ageml.api import plan as plan_specification
 from ageml.api import run
 from ageml.domain import DataProfile
 from ageml.planning import enumerate_plans, profile
-from ageml.rules import admissible
+from ageml.planning.rules import admissible
 from ageml.specification import Specification, SpecificationError, load_specification
 
 SCALERS = ("standard_scaler@1", "min_max_scaler@1")

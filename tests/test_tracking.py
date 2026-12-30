@@ -14,10 +14,10 @@ from scoring import ScoringBackend
 from ageml import api
 from ageml.__main__ import main
 from ageml.api import RunReport
-from ageml.backends import Failure
+from ageml.domain import Failure
+from ageml.planning import slots
 from ageml.resources import DIR_EXAMPLES
-from ageml.rules import slots
-from ageml.runtime import Event
+from ageml.runs import Event
 from ageml.specification import load_specification
 from ageml.tracking import MlflowObserver, log_run
 

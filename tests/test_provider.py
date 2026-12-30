@@ -12,7 +12,7 @@ import pytest
 from builders import make_specification
 
 from ageml import api
-from ageml.backends import ContainerBackend
+from ageml.execution import ContainerBackend
 
 
 @pytest.mark.provider

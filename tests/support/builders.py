@@ -7,8 +7,8 @@ import numpy as np
 import pandas as pd
 from ruamel.yaml import YAML
 
-from ageml.compilation import build_plan
 from ageml.domain import PipelinePlan
+from ageml.pipelines import build_plan
 from ageml.resources import DIR_EXAMPLES
 from ageml.specification import Specification, load_specification
 

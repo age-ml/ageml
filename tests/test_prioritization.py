@@ -17,10 +17,9 @@ from ageml.__main__ import main
 from ageml.domain import Choices, ParameterDomain, ParameterKey, PipelinePlan, PlanNode
 from ageml.llm import LLMFailure, LLMRequest
 from ageml.planning import PlannedPipeline, PlanningReport
-from ageml.runtime import Event
+from ageml.runs import Event
 from ageml.search import Proposal, Search
-from ageml.settings import SearchPolicy
-from ageml.specification import Specification, SpecificationError
+from ageml.specification import SearchPolicy, Specification, SpecificationError
 
 LOGISTIC, FOREST, TREE = MODELS = (
     "logistic_regression@1",
@@ -351,7 +350,7 @@ def test_the_command_line_shows_preferences(
     numeric_frame.to_csv(data, index=False)
     file.write_text(json.dumps(make_ranked().model_dump(mode="json")), encoding="utf-8")
     broker = ScriptedBroker(lambda _: prefer(model=[TREE, FOREST]))
-    monkeypatch.setattr("ageml.api.Broker.open", lambda _: broker)
+    monkeypatch.setattr("ageml.llm.Broker.open", lambda _: broker)
     assert main(["plan", str(file), "--data", str(data), "--search-shortlist", "1"]) == 0
     output = capsys.readouterr().out
     assert f"scripted prefers model={TREE} or {FOREST} (0.8): it fits" in output

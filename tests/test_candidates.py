@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 
 from ageml.__main__ import main
-from ageml.registry import COLUMN_TRANSFORMER, COMPONENTS, canonical_value
+from ageml.components import COLUMN_TRANSFORMER, COMPONENTS, canonical_value
 
 USABLE = [name for name in COMPONENTS if name != COLUMN_TRANSFORMER]
 

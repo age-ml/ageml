@@ -9,8 +9,8 @@ import pytest
 from ruamel.yaml import YAML
 
 from ageml import api
-from ageml.registry import COMPONENTS
-from ageml.reports import RunReport
+from ageml.components import COMPONENTS
+from ageml.runs import RunReport
 from ageml.specification import Specification, load_specification
 
 DOCS = Path(__file__).parents[1] / "docs"

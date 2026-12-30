@@ -10,12 +10,12 @@ from sklearn.neural_network import MLPClassifier
 
 from ageml.__main__ import main
 from ageml.api import run
-from ageml.compilation import render
 from ageml.domain import Binding, ParameterKey, PipelinePlan, PlanNode
+from ageml.execution.worker import build
 from ageml.factory import BuildContext
+from ageml.pipelines import render
 from ageml.resources import DIR_EXAMPLES
 from ageml.specification import SpecificationError, load_specification
-from ageml.worker import build
 
 
 def key(node: str, candidate: str, name: str) -> ParameterKey:
