@@ -1,4 +1,4 @@
-"""E4 acceptance: a model may reorder admissible plans, and nothing else."""
+"""E4 acceptance: a model may say which admissible plans come first, and nothing else."""
 
 import json
 import threading
@@ -16,32 +16,52 @@ from ageml import api
 from ageml.__main__ import main
 from ageml.domain import Choices, ParameterDomain, ParameterKey, PipelinePlan, PlanNode
 from ageml.llm import LLMFailure, LLMRequest
+from ageml.planning import PlannedPipeline, PlanningReport
 from ageml.runtime import Event
 from ageml.search import Proposal, Search
 from ageml.settings import SearchPolicy
 from ageml.specification import Specification, SpecificationError
 
-MODELS = ("logistic_regression@1", "random_forest_classifier@1", "decision_tree_classifier@1")
+LOGISTIC, FOREST, TREE = MODELS = (
+    "logistic_regression@1",
+    "random_forest_classifier@1",
+    "decision_tree_classifier@1",
+)
 SCALERS = ("standard_scaler@1", "min_max_scaler@1")
 
 
 def make_ranked(**sections: Any) -> Specification:
-    """Six plans, of which the default shortlist can hold five."""
+    """Nine plans, of which six can be proposed and two preferred."""
     settings: dict[str, Any] = {
         "llm": LLM_SETTINGS,
         "search": {"strategy": "random", "prioritizer": "llm", "shortlist": 2},
         "budget": {"trials": 4, "plans": 6},
         "pipeline": [
             {"id": "imputer", "candidates": [{"use": "simple_imputer@1"}]},
-            {"id": "scaler", "candidates": [{"use": use} for use in SCALERS]},
+            {"id": "scaler", "candidates": [{"use": use} for use in SCALERS], "optional": True},
             {"id": "model", "candidates": [{"use": use} for use in MODELS]},
         ],
     }
     return make_specification(**{**settings, **sections})
 
 
-def ranking(*names: str, confidence: Any = 0.8) -> dict[str, Any]:
-    return {"ranking": [{"plan": n, "reason": "it fits", "confidence": confidence} for n in names]}
+def prefer(confidence: Any = 0.8, **options: list[str]) -> dict[str, Any]:
+    """An answer about some steps."""
+    return {
+        "preferences": [
+            {"step": step, "options": uses, "reason": "it fits", "confidence": confidence}
+            for step, uses in options.items()
+        ]
+    }
+
+
+def chosen(planned: PlannedPipeline) -> dict[str, str | None]:
+    return {c.step_id: c.candidate_id for c in planned.selection}
+
+
+def preferred(report: PlanningReport) -> list[dict[str, str | None]]:
+    plans = {p.plan.fingerprint: chosen(p) for p in report.plans}
+    return [plans[name] for name in report.shortlist]
 
 
 def make_plans(count: int, values: int = 20) -> list[PipelinePlan]:
@@ -91,9 +111,9 @@ def names(proposals: list[Proposal]) -> list[str]:
 
 
 def test_the_shortlist_gets_every_turn_that_exploration_does_not() -> None:
-    asked = names(turns(make_plans(5), [3, 1], 8))
-    # Every fourth turn follows the seeded order, whatever the model thinks of it.
-    assert asked == ["n3", "n1", "n3", "n0", "n1", "n3", "n1", "n2"]
+    asked = names(turns(make_plans(5), [1, 3], 8))
+    # Every fourth turn goes to all plans, whatever the model thinks of them.
+    assert asked == ["n1", "n3", "n1", "n0", "n3", "n1", "n3", "n2"]
 
 
 def test_exploration_reaches_every_plan() -> None:
@@ -101,14 +121,17 @@ def test_exploration_reaches_every_plan() -> None:
     assert set(asked) == {f"n{i}" for i in range(5)}
 
 
+def test_exploration_turns_go_first_to_plans_that_are_not_shortlisted() -> None:
+    assert names(turns(make_plans(6), [0, 1, 2, 3], 4)) == ["n0", "n1", "n2", "n4"]
+
+
 @pytest.mark.parametrize("strategy", ["grid", "random"])
-def test_without_a_shortlist_or_with_full_exploration_the_baseline_is_unchanged(
-    strategy: str,
-) -> None:
+def test_without_a_shortlist_or_with_full_exploration_all_plans_take_turns(strategy: str) -> None:
     plans = make_plans(4)
-    baseline = turns(plans, [], 10, strategy=strategy)
-    assert names(baseline) == ["n0", "n1", "n2", "n3"] * 2 + ["n0", "n1"]
-    assert turns(plans, [2], 10, exploration=1.0, strategy=strategy) == baseline
+    baseline = names(turns(plans, [], 10, strategy=strategy))
+    assert baseline == ["n0", "n1", "n2", "n3"] * 2 + ["n0", "n1"]
+    explored = names(turns(plans, [0], 8, exploration=1.0, strategy=strategy))
+    assert Counter(explored) == dict.fromkeys(["n0", "n1", "n2", "n3"], 2)
 
 
 @pytest.mark.parametrize("strategy", ["grid", "random"])
@@ -136,45 +159,104 @@ def test_a_prioritizer_needs_a_model() -> None:
         make_ranked(llm=None)
 
 
-def test_a_valid_ranking_orders_known_plans(numeric_frame: pd.DataFrame) -> None:
-    broker = ScriptedBroker(lambda _: ranking("p4", "p2"))
-    report = api.plan(numeric_frame, make_ranked(), broker=broker)
-    baseline = api.plan(numeric_frame, make_ranked(search={}))
-    assert report.plans == baseline.plans  # neither the plans nor their order change
-    found = report.ranking
-    assert found is not None and found.answer is not None and found.failure is None
-    assert found.shortlist == tuple(report.plans[i].plan.fingerprint for i in (3, 1))
-    assert found.request == broker.requests[0].fingerprint
-    assert found.answer.ranking[0].reason == "it fits"
-    assert found.answer.ranking[0].confidence == 0.8
-
-
-def test_only_the_first_plans_of_a_long_ranking_are_shortlisted(
+def test_preferred_candidates_are_mandatory_for_the_shortlist_only(
     numeric_frame: pd.DataFrame,
 ) -> None:
-    broker = ScriptedBroker(lambda _: ranking("p6", "p1", "p3"))
+    broker = ScriptedBroker(lambda _: prefer(model=[FOREST, TREE], scaler=["none"]))
     report = api.plan(numeric_frame, make_ranked(), broker=broker)
-    assert report.ranking is not None
-    assert report.ranking.shortlist == tuple(report.plans[i].plan.fingerprint for i in (5, 0))
+    assert len(report.plans) == 6 and len(broker.requests) == 1
+    assert {c["model"] for c in preferred(report)} == {FOREST, TREE}
+    assert all(c["scaler"] is None for c in preferred(report))
+    assert LOGISTIC in {chosen(p)["model"] for p in report.plans}  # the others stay free
+    assert report.advice is not None and report.advice.answer is not None
+    assert report.advice.request == broker.requests[0].fingerprint
+    first = report.advice.answer.preferences[0]
+    assert (first.step, first.reason, first.confidence) == ("model", "it fits", 0.8)
+
+
+def test_other_plans_follow_the_seeded_order(numeric_frame: pd.DataFrame) -> None:
+    broker = ScriptedBroker(lambda _: prefer(model=[TREE]))
+    report = api.plan(numeric_frame, make_ranked(), broker=broker)
+    seeded = [p.plan for p in api.plan(numeric_frame, make_ranked(search={})).plans]
+    others = [p.plan for p in report.plans if p.plan.fingerprint not in report.shortlist]
+    # Seeded sampling skips what is taken, so the start of the order is shared.
+    assert len(others) == 4 and others[0] == next(
+        p for p in seeded if p.fingerprint not in report.shortlist
+    )
+
+
+def test_hard_constraints_outrank_preferences(numeric_frame: pd.DataFrame) -> None:
+    rule = {"id": "no-forest", "forbid": [{"step": "model", "use": [FOREST]}]}
+    broker = ScriptedBroker(lambda _: prefer(model=[FOREST], scaler=[SCALERS[1]]))
+    report = api.plan(numeric_frame, make_ranked(constraints=[rule]), broker=broker)
+    assert FOREST not in {chosen(p)["model"] for p in report.plans}
+    # The impossible preference is dropped, the other one still counts.
+    assert [c["scaler"] for c in preferred(report)] == [SCALERS[1]] * 2
+
+
+def test_soft_rules_of_the_user_outrank_preferences(numeric_frame: pd.DataFrame) -> None:
+    rule = {"id": "scaled", "require": [{"step": "scaler"}], "soft": True}
+    broker = ScriptedBroker(lambda _: prefer(scaler=["none"], model=[TREE]))
+    report = api.plan(numeric_frame, make_ranked(constraints=[rule]), broker=broker)
+    assert all(c["scaler"] and c["model"] == TREE for c in preferred(report))
+
+
+def test_the_most_confident_of_two_conflicting_preferences_wins(
+    numeric_frame: pd.DataFrame,
+) -> None:
+    when = {"steps": [{"step": "model", "use": [FOREST]}]}
+    rule = {"id": "unscaled-forest", "when": when, "forbid": [{"step": "scaler"}]}
+    items = [
+        *prefer(scaler=[*SCALERS], confidence=0.6)["preferences"],
+        *prefer(model=[FOREST], confidence=0.9)["preferences"],
+    ]
+    broker = ScriptedBroker(lambda _: {"preferences": items})
+    spec = make_ranked(constraints=[rule], search={"prioritizer": "llm", "shortlist": 1})
+    (found,) = preferred(api.plan(numeric_frame, spec, broker=broker))
+    assert (found["model"], found["scaler"]) == (FOREST, None)
+
+
+def test_narrow_preferences_are_widened_from_the_least_confident(
+    numeric_frame: pd.DataFrame,
+) -> None:
+    broker = ScriptedBroker(lambda _: prefer(model=[TREE], scaler=[SCALERS[0]]))
+    search = {"prioritizer": "llm", "shortlist": 4}
+    spec = make_ranked(search=search, budget={"plans": 9})
+    found = preferred(api.plan(numeric_frame, spec, broker=broker))
+    assert found[0] == {"imputer": "simple_imputer@1", "scaler": SCALERS[0], "model": TREE}
+    assert [c["model"] for c in found] == [TREE] * 3  # all there are; the model is never given up
+    assert len({c["scaler"] for c in found}) == 3
+
+
+@pytest.mark.parametrize(("plans", "size"), [(1, 1), (2, 1), (4, 3), (8, 5)])
+def test_some_plans_are_always_left_to_exploration(
+    plans: int, size: int, numeric_frame: pd.DataFrame
+) -> None:
+    broker = ScriptedBroker(lambda _: prefer(model=[TREE, FOREST]))
+    spec = make_ranked(search={"prioritizer": "llm"}, budget={"plans": plans})
+    report = api.plan(numeric_frame, spec, broker=broker)
+    assert (len(report.plans), len(report.shortlist)) == (plans, size)
 
 
 @pytest.mark.parametrize(
     "answer",
     [
-        ranking("p1", "p7"),
-        ranking("p0"),
-        ranking("logistic_regression@1"),
-        ranking("p1", "p1"),
-        ranking("p1", confidence=7),
-        ranking("p1", confidence="high"),
-        ranking(),
+        prefer(model=["crystal_ball@1"]),
+        prefer(model=[TREE, "crystal_ball@1"]),
+        prefer(model=["none"]),  # this step cannot be left out
+        prefer(model=[]),
+        prefer(ensemble=[TREE]),
+        {"preferences": prefer(model=[TREE])["preferences"] * 2},
+        prefer(model=[TREE], confidence=7),
+        prefer(model=[TREE], confidence="high"),
+        prefer(),
         {},
-        {"ranking": ["p1"]},
-        {**ranking("p1"), "constraints": []},
+        {"preferences": [TREE]},
+        {**prefer(model=[TREE]), "constraints": []},
         LLMFailure(kind="rejected", message="no"),
     ],
 )
-def test_an_unusable_ranking_falls_back_to_the_baseline(
+def test_an_unusable_answer_falls_back_to_the_baseline(
     answer: Any, numeric_frame: pd.DataFrame, tmp_path: Path
 ) -> None:
     def run(spec: Specification, **options: Any) -> api.RunReport:
@@ -188,34 +270,35 @@ def test_an_unusable_ranking_falls_back_to_the_baseline(
         )
 
     report = run(make_ranked(), broker=ScriptedBroker(lambda _: answer))
-    assert report.planning is not None and report.planning.ranking is not None
-    assert report.planning.ranking.shortlist == ()
-    assert report.planning.ranking.failure is not None
+    assert report.planning is not None and report.planning.advice is not None
+    assert report.planning.shortlist == () and report.planning.advice.failure is not None
     assert report.proposals == run(make_ranked(search={"strategy": "random"})).proposals
 
 
-def test_requests_hold_plans_and_development_facts_only(numeric_frame: pd.DataFrame) -> None:
+def test_requests_hold_options_and_development_facts_only(numeric_frame: pd.DataFrame) -> None:
     data = numeric_frame.assign(private=[f"secret-{i}" for i in range(80)])
     data.loc[0, "signal"] = 123456.789
     columns = {"target": "target", "numeric": ["signal", "noise"], "ignored": ["private"]}
-    broker = ScriptedBroker(lambda _: ranking("p1"))
+    broker = ScriptedBroker(lambda _: prefer(model=[TREE]))
     api.plan(data, make_ranked(columns=columns), broker=broker)
     (request,) = broker.requests
-    assert request.purpose == "ranking"
+    assert request.purpose == "preference"
     assert '"rows": 64' in request.text and "accuracy" in request.text  # no test rows
     assert all(use in request.text for use in (*MODELS, *SCALERS))
-    assert "p6" in request.text and "p7" not in request.text
+    assert "simple_imputer@1" not in request.text  # there is nothing to choose
     for hidden in ("private", "secret", "123456"):
         assert hidden not in request.canonical_payload()
 
 
-def test_a_single_plan_is_not_ranked(numeric_frame: pd.DataFrame) -> None:
-    broker = ScriptedBroker(lambda _: ranking("p1"))
-    report = api.plan(numeric_frame, make_ranked(budget={"plans": 1}), broker=broker)
-    assert not broker.requests and report.ranking is None
+def test_nothing_is_asked_when_there_is_no_choice(numeric_frame: pd.DataFrame) -> None:
+    broker = ScriptedBroker(lambda _: prefer(model=[TREE]))
+    spec = make_ranked(pipeline=[{"id": "model", "candidates": [{"use": TREE}]}])
+    data = numeric_frame.fillna(0.0)
+    report = api.plan(data, spec, broker=broker)
+    assert not broker.requests and report.advice is None
 
 
-def test_the_ranking_shares_the_request_budget(numeric_frame: pd.DataFrame) -> None:
+def test_the_request_shares_the_budget(numeric_frame: pd.DataFrame) -> None:
     rule = {
         "id": "images",
         "when": {"semantic": "these are pixels"},
@@ -224,19 +307,19 @@ def test_the_ranking_shares_the_request_budget(numeric_frame: pd.DataFrame) -> N
     verdict = {"verdict": "does-not-apply", "confidence": 0.9, "evidence": "names"}
 
     def script(request: LLMRequest) -> Any:
-        return verdict if request.purpose == "judgment" else ranking("p1")
+        return verdict if request.purpose == "judgment" else prefer(model=[TREE])
 
     spec = make_ranked(constraints=[rule], budget={"plans": 6, "llm_requests": 1})
     report = api.plan(numeric_frame, spec, broker=ScriptedBroker(script))
-    assert report.ranking is not None and report.ranking.failure is not None
-    assert report.ranking.failure.kind == "budget-exhausted"
-    assert len(report.plans) == 6  # the judgment still counted
+    assert report.advice is not None and report.advice.failure is not None
+    assert report.advice.failure.kind == "budget-exhausted"
+    assert report.judgments[0].resolution == "does-not-apply"
 
 
-def test_a_run_replays_its_ranking_without_asking_again(
+def test_a_run_replays_its_shortlist_without_asking_again(
     numeric_frame: pd.DataFrame, tmp_path: Path
 ) -> None:
-    broker = ScriptedBroker(lambda _: ranking("p4", "p2"))
+    broker = ScriptedBroker(lambda _: prefer(model=[TREE], scaler=["none"]))
     spec = make_ranked(budget={"trials": 5, "plans": 6})
     options: dict[str, Any] = {"backend": ScoringBackend(), "broker": broker, "finalize": False}
     whole = api.run(numeric_frame, spec, runs_dir=tmp_path, **options)
@@ -254,12 +337,11 @@ def test_a_run_replays_its_ranking_without_asking_again(
     assert resumed.proposals == whole.proposals
     assert len(broker.requests) == 2 and len(resumed.exchanges) == 1
     assert resumed.planning is not None
-    plans = [p.plan for p in resumed.planning.plans]
-    # Without parameters each plan has one configuration: the shortlist, then the seeded order.
-    assert [plans.index(p.plan) for p in resumed.proposals] == [3, 1, 0, 2, 4]
+    tried = [p.plan.fingerprint for p in resumed.proposals]
+    assert tuple(tried[:2]) == resumed.planning.shortlist
 
 
-def test_the_command_line_shows_the_ranking(
+def test_the_command_line_shows_preferences(
     numeric_frame: pd.DataFrame,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
@@ -268,12 +350,12 @@ def test_the_command_line_shows_the_ranking(
     data, file = tmp_path / "data.csv", tmp_path / "spec.yaml"
     numeric_frame.to_csv(data, index=False)
     file.write_text(json.dumps(make_ranked().model_dump(mode="json")), encoding="utf-8")
-    broker = ScriptedBroker(lambda _: ranking("p4", "p2"))
+    broker = ScriptedBroker(lambda _: prefer(model=[TREE, FOREST]))
     monkeypatch.setattr("ageml.api.Broker.open", lambda _: broker)
     assert main(["plan", str(file), "--data", str(data), "--search-shortlist", "1"]) == 0
     output = capsys.readouterr().out
-    assert "shortlisted by scripted:" in output
-    assert "p4 (0.8): it fits" in output and "p2" not in output
+    assert f"scripted prefers model={TREE} or {FOREST} (0.8): it fits" in output
+    assert [line[:2] for line in output.splitlines()[1:7]].count("* ") == 1
     broker.script = lambda _: {}
     assert main(["plan", str(file), "--data", str(data)]) == 0
-    assert "no ranking" in capsys.readouterr().out
+    assert "no preferences (invalid-response)" in capsys.readouterr().out

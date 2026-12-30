@@ -125,6 +125,17 @@ def test_ollama_exchange(stub: Stub) -> None:
     assert exchange.completion == reply and exchange.failure is None
 
 
+@pytest.mark.parametrize("thinking", [True, False])
+def test_ollama_can_be_told_whether_to_think(stub: Stub, thinking: bool) -> None:
+    ask(Broker(make_llm(stub, thinking=thinking)))
+    assert stub.requests[0][2]["think"] is thinking
+
+
+def test_thinking_is_refused_where_it_would_be_ignored(stub: Stub) -> None:
+    with pytest.raises(ValueError, match="only for ollama"):
+        make_llm(stub, provider="gemini", thinking=False)
+
+
 def test_gemini_exchange(stub: Stub) -> None:
     stub.script = lambda _: (200, GEMINI_OK)
     broker = Broker(make_llm(stub, provider="gemini", seed=3), "key")
