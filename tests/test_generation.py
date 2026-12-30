@@ -180,7 +180,7 @@ def test_the_request_budget_bounds_the_whole_run(
 def test_failed_generation_releases_its_trial_reservation(
     numeric_frame: pd.DataFrame, tmp_path: Path
 ) -> None:
-    spec = two_plans(budget={"trials": 1})
+    spec = two_plans(budget={"trials": 1, "plans": 2})
     written = answers(numeric_frame, spec)
     first = api.plan(numeric_frame, spec).plans[0].plan.fingerprint
     broker = ScriptedBroker(lambda r: broken(r) if r.subject == first else written[r.subject])

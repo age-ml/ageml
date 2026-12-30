@@ -253,6 +253,16 @@ def test_plan_limit_bounds_work_and_is_reported() -> None:
     assert (exact.status, len(exact.plans)) == ("complete", 12)
 
 
+@pytest.mark.parametrize(
+    ("trials", "seeds", "plans"), [(5, [0], 5), (9, [0, 1], 4), (1, [0, 1], 1), (99, [0], 12)]
+)
+def test_there_are_as_many_plans_as_the_trials_can_try(
+    trials: int, seeds: list[int], plans: int
+) -> None:
+    content = document(plans=None, trials=trials) | {"seeds": {"estimator": seeds}}
+    assert len(enumerate_plans(specification(content), PROFILE).plans) == plans
+
+
 def test_deadline_stops_the_solver_and_reports_truncation() -> None:
     ticks = itertools.count(step=0.4)
     spec = specification(document(max_planning_time=5.0))

@@ -167,7 +167,7 @@ def test_the_command_line_applies_every_level(
     assert shown["evaluation.folds"][:2] == ["3", "AGEML_EVALUATION_FOLDS"]
     assert shown["search.strategy"][:2] == ["random", "specification"]
     assert shown["seeds.planning"][:2] == ["0", "default"]
-    assert shown["budget.plans"][:2] == ["10", "specification"]  # declared, though the default
+    assert shown["budget.plans"][:2] == ["10", "specification"]  # declared in the file
     assert shown["runs_dir"][0] == "elsewhere"
 
 
