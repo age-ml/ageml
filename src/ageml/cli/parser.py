@@ -1,0 +1,74 @@
+"""Commands, their arguments and the settings each accepts."""
+
+import argparse
+from collections.abc import Iterable
+from pathlib import Path
+from typing import get_args
+
+from ageml import __version__
+from ageml.cli.settings import LOCAL, SPECIFIED, Setting
+from ageml.domain import Task
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="ageml", description="AGE-ML: specification-driven agentic AutoML."
+    )
+    parser.add_argument("--version", action="version", version=f"age-ml {__version__}")
+    commands = parser.add_subparsers(dest="command")
+    validate = commands.add_parser("validate", help="check a specification")
+    commands.add_parser("schema", help="print the specification's JSON Schema")
+    plan = commands.add_parser("plan", help="list admissible plans for a CSV file")
+    run = commands.add_parser("run", help="run a specification on a CSV file")
+    settings = commands.add_parser(
+        "settings", help="show every setting, its value and where it comes from"
+    )
+    settings.add_argument("specification", type=Path, nargs="?")
+    candidates = commands.add_parser(
+        "candidates", help="show the components a specification can name"
+    ).add_subparsers(dest="action", required=True)
+    listing = candidates.add_parser("list", help="list them all, or those that suit a task")
+    listing.add_argument("--task", choices=get_args(Task.__value__))
+    show = candidates.add_parser("show", help="describe one, with its parameters and defaults")
+    show.add_argument("name", help="such as pca, or pca@1 for one version")
+    for command in (validate, plan, run):
+        command.add_argument("specification", type=Path, help="YAML file")
+    for command in (plan, run):
+        command.add_argument("--data", type=Path, required=True, help="CSV file")
+    resume = commands.add_parser("resume", help="continue an interrupted run")
+    finalize = commands.add_parser("finalize", help="refit and test the winner of a search")
+    export = commands.add_parser("export", help="write a pipeline's source and plan for editing")
+    revise = commands.add_parser("revise", help="derive a run, redoing only what a change affects")
+    track = commands.add_parser("track", help="show a run in MLflow")
+    for command in (resume, finalize, export, revise, track):
+        command.add_argument("directory", type=Path)
+    export.add_argument("destination", type=Path)
+    export.add_argument("--plan", help="fingerprint of the plan; the best one by default")
+    revise.add_argument("--edit", type=Path, help="an exported folder, after editing")
+    revise.add_argument("--metric", help="score the same predictions with another metric")
+    revise.add_argument("--preview", action="store_true", help="only show the work, run nothing")
+    for command in (run, resume, revise):
+        command.add_argument(
+            "--search-only", action="store_true", help="leave the test partition untouched"
+        )
+    machine = {setting.path: setting for setting in LOCAL}
+    for command in (run, settings):
+        _add_settings(command, [*LOCAL, *SPECIFIED])
+    for command in (validate, plan):
+        _add_settings(command, SPECIFIED)
+    tracking = [machine[name] for name in ("home", "mlflow_uri", "mlflow_experiment")]
+    for command in (resume, finalize, revise):
+        _add_settings(command, [machine["image"], machine["track"], *tracking])
+    _add_settings(track, tracking)
+    return parser
+
+
+def _add_settings(command: argparse.ArgumentParser, settings: Iterable[Setting]) -> None:
+    group = command.add_argument_group(
+        "settings",
+        "Each can also be an environment variable or a line in ./.env, named after the option: "
+        "--llm-model is AGEML_LLM_MODEL. Durations accept units, such as 30m or 1h30m.",
+    )
+    for setting in settings:
+        name = setting.path.rpartition(".")[2].upper()
+        group.add_argument(setting.option, dest=setting.path, metavar=name)

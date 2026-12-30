@@ -2,9 +2,7 @@
 
 from collections.abc import Generator, Iterator
 from importlib.util import find_spec
-from typing import Literal
-
-import pandas as pd
+from typing import TYPE_CHECKING, Literal
 
 from ageml.components import COMPONENTS, METRICS, canonical_value, component, supports
 from ageml.domain import (
@@ -19,6 +17,9 @@ from ageml.domain import (
     Value,
 )
 from ageml.specification.records import Candidate, Route, Specification, Stage, Step
+
+if TYPE_CHECKING:
+    import pandas as pd
 
 
 class Issue(Record):
@@ -241,7 +242,7 @@ def _domain_defects(use: str, name: str, domain: Choices | Range, path: str) -> 
             yield Issue(path=where, message=str(error))
 
 
-def preflight(spec: Specification, data: pd.DataFrame) -> None:
+def preflight(spec: Specification, data: "pd.DataFrame") -> None:
     """Reject data or policies this version cannot honor, before any work or output exists."""
     if issues := list(data_defects(spec.task, spec.columns, data)):
         raise SpecificationError(issues)
@@ -250,7 +251,7 @@ def preflight(spec: Specification, data: pd.DataFrame) -> None:
         raise ValueError("resampling needs imbalanced-learn: install age-ml[imbalance]")
 
 
-def data_defects(task: Task, columns: ColumnRoles, data: pd.DataFrame) -> Iterator[Issue]:
+def data_defects(task: Task, columns: ColumnRoles, data: "pd.DataFrame") -> Iterator[Issue]:
     yield from _target_defects(task, columns)
     for role in ("sample_weight", "sensitive"):
         if getattr(columns, role):
@@ -283,5 +284,7 @@ def data_defects(task: Task, columns: ColumnRoles, data: pd.DataFrame) -> Iterat
             yield Issue(path="columns.target", message="a regression target must be numeric")
 
 
-def _is_numeric(column: pd.Series) -> bool:
-    return pd.api.types.is_numeric_dtype(column) and not pd.api.types.is_bool_dtype(column)
+def _is_numeric(column: "pd.Series") -> bool:
+    from pandas.api.types import is_bool_dtype, is_numeric_dtype  # slow, and only needed for data
+
+    return is_numeric_dtype(column) and not is_bool_dtype(column)

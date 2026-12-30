@@ -1,0 +1,251 @@
+"""What each command does. Scientific libraries are imported only by those that need them."""
+
+import json
+import os
+import sys
+from argparse import Namespace
+from collections.abc import Callable, Mapping, Sequence
+from importlib.util import find_spec
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, NamedTuple
+
+from ageml.cli import output
+from ageml.cli.parser import build_parser
+from ageml.cli.settings import (
+    FILE_ENV,
+    LOCAL,
+    SETTINGS,
+    SPECIFIED,
+    Machine,
+    Resolved,
+    read_env_file,
+    resolve,
+    shown,
+    unknown_variables,
+)
+
+if TYPE_CHECKING:
+    from ageml.execution import ContainerBackend
+    from ageml.runs import Observer
+    from ageml.specification import Specification
+
+
+class Invocation(NamedTuple):
+    """One command with its arguments and the settings in effect for it."""
+
+    arguments: Namespace
+    given: Mapping[str, Resolved]  # outside the specification, by path
+
+    @property
+    def local(self) -> Machine:
+        return Machine(**{s.path: self.given[s.path].value for s in LOCAL if s.path in self.given})
+
+    def specification(self) -> "Specification":
+        from ageml.specification import load_specification
+
+        overrides = {s.path: self.given[s.path].value for s in SPECIFIED if s.path in self.given}
+        return load_specification(self.arguments.specification, overrides)
+
+    def backend(self, threads: int) -> "ContainerBackend | None":
+        from ageml.execution import ContainerBackend
+
+        return ContainerBackend(self.local.image, threads) if self.local.image else None
+
+    def recorded_backend(self) -> "ContainerBackend | None":
+        """The backend for a stored run, which keeps its number of threads."""
+        from ageml import api
+
+        report = api.load_run(self.arguments.directory)
+        return self.backend(report.request.execution.threads)
+
+    def mlflow_uri(self) -> str:
+        from ageml.tracking import local_store
+
+        named = self.local.mlflow_uri or os.environ.get("MLFLOW_TRACKING_URI")
+        return named or local_store(Path(self.local.home))
+
+    def observer(self) -> "Observer | None":
+        """Follow runs in MLflow unless told not to; without MLflow, only if told to."""
+        track = self.local.track
+        if track is False or (track is None and find_spec("mlflow") is None):
+            return None
+        from ageml.tracking import MlflowObserver, require_mlflow
+
+        require_mlflow()
+        uri = self.mlflow_uri()
+        print(f"mlflow: {uri}")
+        return MlflowObserver(uri=uri, experiment=self.local.mlflow_experiment)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Run one command; invalid input exits with status 2 and located diagnostics."""
+    parser = build_parser()
+    arguments = parser.parse_args(argv)
+    if arguments.command is None:
+        parser.print_help()
+        return 0
+    try:
+        if arguments.command in PLAIN:
+            return PLAIN[arguments.command](arguments)
+        for name, value in read_env_file(Path(FILE_ENV)).items():
+            os.environ.setdefault(name, value)  # API keys may be there too
+        for name in unknown_variables(os.environ):
+            print(f"warning: {name} is not a setting; see `ageml settings`", file=sys.stderr)
+        given = resolve(vars(arguments), os.environ)
+        return CONFIGURED[arguments.command](Invocation(arguments, given))
+    except (OSError, ValueError) as error:
+        print(error, file=sys.stderr)
+        return 2
+
+
+def _schema(_: Namespace) -> int:
+    from ageml.specification import Specification
+
+    print(json.dumps(Specification.model_json_schema(), indent=2))
+    return 0
+
+
+def _candidates(arguments: Namespace) -> int:
+    from ageml.components import catalog
+
+    listed = arguments.action == "list"
+    lines = catalog.table(arguments.task) if listed else catalog.describe(arguments.name)
+    print("\n".join(lines))
+    return 0
+
+
+def _settings(invocation: Invocation) -> int:
+    """List effective settings; without a specification, those that any one would start from."""
+    spec = invocation.specification() if invocation.arguments.specification else None
+    for setting in SETTINGS:
+        section, _, name = setting.path.rpartition(".")
+        value, source = setting.default, "default"
+        if setting.path in invocation.given:
+            value, source = invocation.given[setting.path]
+        elif spec is not None and section:
+            holder = getattr(spec, section)
+            value = getattr(holder, name, None)
+            if holder is not None and name in holder.model_fields_set:
+                source = "specification"
+        print(f"{setting.path:<30} {shown(value):<28} {source:<30} {setting.variable}")
+    return 0
+
+
+def _validate(invocation: Invocation) -> int:
+    invocation.specification()
+    print(f"{invocation.arguments.specification}: valid")
+    return 0
+
+
+def _plan(invocation: Invocation) -> int:
+    from ageml import api
+
+    specification = invocation.specification()
+    data = api.read_csv(invocation.arguments.data, specification)
+    return output.plans(api.plan(data, specification), specification.llm)
+
+
+def _run(invocation: Invocation) -> int:
+    from ageml import api
+
+    arguments, specification = invocation.arguments, invocation.specification()
+    data = api.read_csv(arguments.data, specification)
+    if specification.name is None:
+        specification = specification.model_copy(update={"name": arguments.data.stem})
+    options: dict[str, Any] = {
+        "runs_dir": Path(invocation.local.runs_dir),
+        "backend": invocation.backend(specification.execution.threads),
+        "observer": invocation.observer(),
+        "finalize": not arguments.search_only,
+    }
+    if specification.seeds.repeats > 1:
+        return output.repeats(api.repeat(data, specification, **options))
+    return output.run(api.run(data, specification, **options))
+
+
+def _resume(invocation: Invocation) -> int:
+    from ageml import api
+
+    directory, finalize = invocation.arguments.directory, not invocation.arguments.search_only
+    if _holds_repeats(directory):
+        runs = api.load_repeats(directory).runs
+        backend = invocation.backend(runs[0].request.execution.threads if runs else 1)
+        return output.repeats(
+            api.resume_repeats(
+                directory, backend=backend, observer=invocation.observer(), finalize=finalize
+            )
+        )
+    backend = invocation.recorded_backend()
+    return output.run(
+        api.resume(directory, backend=backend, observer=invocation.observer(), finalize=finalize)
+    )
+
+
+def _finalize(invocation: Invocation) -> int:
+    from ageml import api
+
+    backend = invocation.recorded_backend()
+    directory = invocation.arguments.directory
+    return output.run(api.finalize(directory, backend=backend, observer=invocation.observer()))
+
+
+def _export(invocation: Invocation) -> int:
+    from ageml import api
+
+    arguments = invocation.arguments
+    api.export_pipeline(arguments.directory, arguments.destination, arguments.plan)
+    print(f"exported: {arguments.destination}")
+    return 0
+
+
+def _revise(invocation: Invocation) -> int:
+    from ageml import api
+
+    arguments, backend = invocation.arguments, invocation.recorded_backend()
+    changes = {"edit": arguments.edit, "metric": arguments.metric, "backend": backend}
+    output.preview(api.preview_revision(arguments.directory, **changes))
+    if arguments.preview:
+        return 0
+    derived = api.revise(
+        arguments.directory,
+        **changes,
+        observer=invocation.observer(),
+        finalize=not arguments.search_only,
+    )
+    return output.run(derived)
+
+
+def _track(invocation: Invocation) -> int:
+    from ageml import api, tracking
+
+    directory, experiment = invocation.arguments.directory, invocation.local.mlflow_experiment
+    tracking.require_mlflow()
+    uri = invocation.mlflow_uri()
+    repeated = _holds_repeats(directory)
+    for report in api.load_repeats(directory).runs if repeated else [api.load_run(directory)]:
+        try:
+            run = tracking.log_run(report, uri=uri, experiment=experiment)
+        except Exception as error:  # MLflow and its stores raise many unrelated types
+            raise ValueError(f"MLflow at {uri} failed: {error}") from error
+        print(f"tracked: {run} at {uri}")
+    return 0
+
+
+def _holds_repeats(directory: Path) -> bool:
+    from ageml.runs import FILE_REPEATS
+
+    return (directory / FILE_REPEATS).is_file()
+
+
+PLAIN: Mapping[str, Callable[[Namespace], int]] = {"schema": _schema, "candidates": _candidates}
+CONFIGURED: Mapping[str, Callable[[Invocation], int]] = {
+    "settings": _settings,
+    "validate": _validate,
+    "plan": _plan,
+    "run": _run,
+    "resume": _resume,
+    "finalize": _finalize,
+    "export": _export,
+    "revise": _revise,
+    "track": _track,
+}
