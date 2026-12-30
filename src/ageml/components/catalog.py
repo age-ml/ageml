@@ -10,6 +10,7 @@ from pydantic import TypeAdapter
 
 from ageml.components.lookup import canonical_value, component, latest
 from ageml.components.registry import COLUMN_TRANSFORMER, COMPONENTS, Component
+from ageml.components.written import WRITTEN
 from ageml.domain import Task, Value
 
 
@@ -89,6 +90,8 @@ def _columns(item: Component) -> str:
 def _default(item: Component, name: str) -> str:
     if name in item.defaults:
         return json.dumps(item.defaults[name])
+    if (written := WRITTEN.get(item.candidate_id)) is not None:
+        return written.default(name)
     try:
         built = getattr(import_module(item.module), item.name)
     except ModuleNotFoundError as error:

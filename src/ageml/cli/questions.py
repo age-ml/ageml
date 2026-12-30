@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from ageml.components import Written
     from ageml.specification import Question
 
 SPLITTING = ("time", "group")  # a single column can have one of these roles
@@ -37,6 +38,20 @@ def ask(questions: "tuple[Question, ...]") -> Mapping[str, str]:
     except KeyboardInterrupt:
         raise SystemExit(130) from None
     return answers
+
+
+def approve(item: "Written") -> bool:
+    """Show what a model wrote, which passed its tests, and ask whether to use it."""
+    asked = item.describe or f"what {item.name} of {item.runtime} does"
+    print(f"\n{item.name}: {asked}\n\n{textwrap.indent(item.source or '', '    ')}")
+    print(f"It passed its tests and a model's review. Missing values: it {item.missing} them.")
+    try:
+        return input("Use it? (y/N) ").strip().lower() in ("y", "yes")
+    except EOFError:
+        print()
+        return False
+    except KeyboardInterrupt:
+        raise SystemExit(130) from None
 
 
 def _one_of(question: "Question") -> str:

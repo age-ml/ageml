@@ -224,7 +224,8 @@ def _search(
 def admitted(request: Request, controls: Controls) -> Controls:
     """Refuse unisolated LLM source, and settle on one broker for the endpoint of the run."""
     isolated = controls.backend is not None and controls.backend.image is not None
-    if request.generation.source == "llm" and not isolated:
+    written = any(item.source for item in request.written)
+    if (request.generation.source == "llm" or written) and not isolated:
         raise ValueError(UNTRUSTED)
     return replace(controls, broker=paired(request.llm, controls.broker))
 

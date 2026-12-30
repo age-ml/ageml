@@ -313,7 +313,8 @@ Two rules follow from these capabilities and need no declaration:
 ### Other components
 
 A candidate can also be the path of a class, with no change to AGE-ML. Any scikit-learn class that
-can process new rows works, and `ageml candidates show` describes it:
+can process new rows works, by its path or its bare name, and `ageml candidates show` describes it.
+Anything else can be [written by a language model](language-models.md#components-in-your-own-words):
 
 ~~~yaml
 steps:

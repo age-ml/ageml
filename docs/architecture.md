@@ -100,6 +100,11 @@ recorded decision. Planning and search therefore do not know whether a person, a
 said something, and a run never asks twice. The first request is made from `Survey`, which has no
 field for a value; later ones from `DataProfile`, which describes only columns found public.
 
+`assistance.writing` has described components written, and `runs.authoring` gives it a container to try
+them in and a person to ask. The name of such a component contains the digest of its content, so
+plans, configurations and saved models refer to one exact source. It travels in the specification, the
+request of a run and each job; only a worker ever imports it, from memory.
+
 How generation ended is committed once per plan, so a resumed run neither asks again nor
 switches source. Rejected revisions are kept, each naming the revision it repairs and the
 request that wrote it. Cancelled generation is not an outcome and is repeated on resume.

@@ -13,13 +13,16 @@ from ageml.components.metrics import METRICS, require_metric, supports
 from ageml.components.ranges import RANGES
 from ageml.components.registry import COLUMN_TRANSFORMER, COMPONENTS
 from ageml.components.tasks import TASKS
+from ageml.components.written import DIR_WRITTEN, Written, task_of
 
 __all__ = [
     "COLUMN_TRANSFORMER",
     "COMPONENTS",
+    "DIR_WRITTEN",
     "METRICS",
     "RANGES",
     "TASKS",
+    "Written",
     "allow_libraries",
     "canonical_value",
     "class_path",
@@ -31,4 +34,5 @@ __all__ = [
     "pipeline_path",
     "require_metric",
     "supports",
+    "task_of",
 ]

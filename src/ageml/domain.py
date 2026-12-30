@@ -353,6 +353,7 @@ class Success(Record):
     classes: tuple[Label, ...] = ()
     probabilities: tuple[tuple[float, ...], ...] | None = None
     observed: tuple[Binding, ...] = ()
+    facts: Named[str] = Field(default_factory=dict, validate_default=True)  # what a check found
 
 
 type Outcome = Success | Failure

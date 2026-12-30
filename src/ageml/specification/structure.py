@@ -95,6 +95,33 @@ def taken(spec: Specification) -> frozenset[ColumnKind]:
     return frozenset(kind for item in first for kind in item.accepts)
 
 
+def received(spec: BoundSpecification, name: str) -> tuple[ColumnKind, ...]:
+    """The kinds of columns that can reach a step."""
+    found: set[ColumnKind] = set()
+
+    def through(node: Node, kinds: set[ColumnKind]) -> set[ColumnKind]:
+        """What comes out of a node, noting what enters the step."""
+        entering = kinds
+        if node.form == "step":
+            if node.name == name:
+                found.update(kinds)
+            made = {component(use).produces for use in node.candidates}
+            kinds = {kind for kind in made if kind} | (kinds if None in made else set())
+        elif node.form == "sequence":
+            for part in node.parts:
+                kinds = through(part, kinds)
+        elif node.form == "choice":
+            kinds = set().union(*(through(part, entering) for part in node.parts))
+        else:
+            routes = zip(node.kinds, node.parts, strict=True)
+            kinds = set().union(*(through(p, {k}) for k, p in routes if spec.columns.of_kind(k)))
+        return kinds | (entering if node.optional else set())
+
+    kinds: tuple[ColumnKind, ...] = ("numeric", "categorical", "datetime", "text")
+    through(structure(spec), {kind for kind in kinds if spec.columns.of_kind(kind)})
+    return tuple(kind for kind in kinds if kind in found)
+
+
 def tasks(spec: Specification) -> tuple[Task, ...]:
     """The tasks its models can perform and its metric, if it names one, can measure."""
     models = {component(u).estimates for s in last_steps(structure(spec)) for u in s.candidates}
@@ -144,7 +171,15 @@ class _Reduction:
             self.blocks[part] = block
             return part
         step, task = self.spec.steps[part], self.spec.task
-        suited = {use: p for use, p in step.candidates.items() if suits(use, task)}
+        for use in step.candidates:
+            if refused := component(use).refused:
+                self.ignored[use] = refused
+        candidates = {u: p for u, p in step.candidates.items() if u not in self.ignored}
+        if not candidates:
+            self.ignored[part] = "none of its candidates can be used"
+            return None
+        step = step.model_copy(update={"candidates": candidates})
+        suited = {use: p for use, p in candidates.items() if suits(use, task)}
         if not suited:
             self.ignored[part] = f"no candidate suits {task}"
             return None

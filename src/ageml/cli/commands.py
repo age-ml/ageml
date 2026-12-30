@@ -61,7 +61,17 @@ class Invocation(NamedTuple):
             file = api.sample_csv(file, self.arguments.rows, target=inputs.target)
         data = api.read_csv(file, inputs)
         decide = questions.ask if questions.interactive() else None
-        bound = api.inspect(data, specification, inputs, decide=decide, strict=strict)
+        bound = api.inspect(
+            data,
+            specification,
+            inputs,
+            decide=decide,
+            strict=strict,
+            backend=self.backend(specification.execution.threads)
+            if specification.written
+            else None,
+            approve=questions.approve if questions.interactive() else None,
+        )
         if any(item.source in ("user", "model") for item in bound.inferred):
             data = api.read_csv(file, bound.columns)  # numbers may turn out to be text, or not
         output.sampled(len(data), data.attrs.get(SOURCE_ROWS))

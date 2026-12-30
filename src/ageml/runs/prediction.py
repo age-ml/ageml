@@ -49,7 +49,12 @@ def predict(directory: Path, data: pd.DataFrame, backend: Backend | None) -> pd.
     if issues:
         raise SpecificationError(issues)
     probabilities = request.task == "classification" and _probabilistic(store)
-    job = Job(mode="predict", source="", bindings=(), columns=columns, probabilities=probabilities)
+    job = Job(
+        mode="predict",
+        columns=columns,
+        probabilities=probabilities,
+        written=request.written,
+    )
     # As in training, since a few new rows may not tell the day from the month.
     order = day_first_by_name(retained_data(store), columns) if columns.datetime else {}
     try:

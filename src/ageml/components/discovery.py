@@ -43,6 +43,20 @@ def external_libraries(candidate_ids: Iterable[str]) -> set[str]:
     return {name.partition(".")[0] for name in candidate_ids if is_path(name)} - OWN
 
 
+@cache
+def named(name: str) -> str | None:
+    """The path of the scikit-learn class that a name such as `extra_trees_classifier` means."""
+    from sklearn.utils import all_estimators
+
+    wanted = name.replace("_", "").lower()
+    found = [item for title, item in all_estimators() if title.lower() == wanted]
+    if not found:
+        return None
+    parts = found[0].__module__.split(".")
+    public = [part for part in parts if not part.startswith("_")]  # where its users import it from
+    return f"{'.'.join(public[:2])}.{found[0].__name__}"
+
+
 def is_path(candidate_id: str) -> bool:
     return PATH.fullmatch(candidate_id) is not None
 

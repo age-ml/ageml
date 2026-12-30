@@ -1,5 +1,6 @@
 """Durable runs: their evidence, scheduling, finalization and revision."""
 
+from ageml.runs.authoring import Approve, author
 from ageml.runs.edits import unedited
 from ageml.runs.events import Event, Observer
 from ageml.runs.reports import (
@@ -18,6 +19,7 @@ from ageml.runs.store import SEARCHED, RunStore, runs_folder
 __all__ = [
     "FILE_REPEATS",
     "SEARCHED",
+    "Approve",
     "ConfigurationReport",
     "Controls",
     "Event",
@@ -28,6 +30,7 @@ __all__ = [
     "RunReport",
     "RunStore",
     "TrialReport",
+    "author",
     "read_run",
     "runs_folder",
     "unedited",

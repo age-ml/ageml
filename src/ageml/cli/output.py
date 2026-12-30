@@ -27,7 +27,8 @@ def inferred(spec: "BoundSpecification") -> None:
             guessed += item.source == "guess" and section == "columns"
             columns.setdefault((item.answer + maybe, _why(item)), []).append(name)
         else:
-            print(f"{name or section}: {item.answer} ({_why(item)})")
+            why = item.reason if section == "written" else _why(item)
+            print(f"{name or section}: {item.answer} ({why})")
     for (role, reason), names in sorted(columns.items(), reverse=True):
         print(f"{role}: {_named(names)} ({reason})")
     if spec.public:

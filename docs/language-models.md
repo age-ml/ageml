@@ -22,7 +22,8 @@ then uses fixed rules and the usual values, and rules written in words have no e
 | Which values to try? | Fill in what the specification leaves `auto` | Change values you wrote, or give illegal ones |
 | What does this rule mean here? | Turn a rule in words into conditions on steps and candidates | Name a step or candidate that is not there |
 | What comes first? | Order plans ([details](specification.md#prioritizing-plans)) | Admit or exclude one |
-| How is it written? | Write the source, only if [asked to](specification.md#language-models) | Escape verification or its container |
+| What if no library has it? | [Write a component](#components-in-your-own-words) you describe | Use it untested, or without your approval |
+| How is a pipeline written? | Write its source, only if [asked to](specification.md#language-models) | Escape verification or its container |
 
 Answers about columns, task and rules count only at a confidence of 0.7 or more. One that is malformed, late or beyond
 `budget.llm_requests` counts as no answer. With `--strict`, a model settles nothing about columns
@@ -75,6 +76,62 @@ forbids, and the solver enforces that like any other rule. One that was not unde
 effect, and the report lists it as unresolved. Use [conditions](specification.md#constraints) for
 what must hold in any case.
 
+## Components in your own words
+
+A candidate can be a description, a class of a library that AGE-ML does not know, or both:
+
+~~~yaml
+version: 1
+pipeline:
+  - parallel: {numeric: imputation, categorical: [grouping, encoding]}
+  - classification
+steps:
+  imputation: {candidates: {simple_imputer: }}
+  grouping:
+    candidates:
+      rare_grouper:
+        describe: Replace categories seen in fewer than min_rows training rows with "other".
+        min_rows: [5, 20]
+  encoding: {candidates: {one_hot_encoder: }}
+  classification:
+    candidates:
+      XGBClassifier: {runtime: xgboost, max_depth: [3, 6]}
+~~~
+
+- `describe` says what it does, and `runtime` names the library to build on, as `pip` does. Without
+  `runtime`, a name means a scikit-learn class.
+- `task` says what a model performs, if its name does not end in `classifier`, `regressor` or
+  `clusterer`. Without one, it is a transformer.
+- Any other key is a parameter to search.
+
+The model writes one class, which has to get through all of this. What is found goes back to the
+model up to `generation.repairs` times:
+
+1. **Static checks**: the conventions of scikit-learn, parameters that are really used, and imports of
+   numerical libraries only. They are looser than those of pipelines, which are compared with a plan.
+2. **Tests in a container**, on made-up tables of the kinds of columns it will receive: it fits, gives the
+   same answer twice, treats each row by itself, leaves its input alone, can be saved, takes every
+   value to try and, for a model, learns an easy problem.
+3. **A review by a model**, which looks for what tests cannot tell: whether it does what you described.
+   It can only reject. `generation.judge` names another model for this, which is advisable.
+4. **Your approval**, after reading the source. `generation.approval: checks` does without, for unattended
+   runs, and the report says that no person reviewed it.
+
+This needs `--image`, here and whenever the pipeline runs. Libraries must be in that image, with an
+exact version; nothing is installed during a run, and no model chooses a package:
+
+~~~bash
+uv run python scripts/worker_image.py --tag localhost/ageml-xgboost --install xgboost==3.5.0
+ageml run --spec specification.yaml --data churn.csv --target churned --image localhost/ageml-xgboost
+~~~
+
+A component that fails, or cannot be written, is left out with the reason, and the search goes on with
+the other candidates. `ageml inspect --save-spec` saves the source inside the specification, to be read,
+corrected and used again without a model. A saved source is not tested again, so test what you edit.
+
+Tests and a review make mistakes unlikely, not impossible. To trust a library's class directly, name
+[its path](specification.md#other-components) instead: no model is then involved.
+
 ## Review it, then do without
 
 ~~~bash
@@ -93,6 +150,7 @@ under version control. They need no model any more. A run also records each requ
 | `assistance.columns` | `false` leaves columns and task to fixed rules. All columns are then private unless you say otherwise |
 | `assistance.values` | `public` (default) or `never` |
 | `assistance.ranges` | `false` keeps the usual values |
+| `generation.approval` | `person` (default) or `checks`, for [written components](#components-in-your-own-words) |
 | `assistance.rules` | `false` leaves rules in words and `semantic` conditions unresolved |
 | `search.prioritizer` | `none` gives all plans the same priority |
 

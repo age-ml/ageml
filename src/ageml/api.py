@@ -16,6 +16,7 @@ from ageml.pipelines import validate_bindings, validate_plan
 from ageml.planning import PlanningReport
 from ageml.runs import (
     SEARCHED,
+    Approve,
     Controls,
     Observer,
     RepeatReport,
@@ -23,6 +24,7 @@ from ageml.runs import (
     RevisionPreview,
     RunReport,
     RunStore,
+    author,
     lifecycle,
     prediction,
     read_run,
@@ -103,6 +105,8 @@ def inspect(
     decide: Decider | None = None,
     strict: bool = False,
     broker: Broker | None = None,
+    backend: Backend | None = None,
+    approve: Approve | None = None,
 ) -> BoundSpecification:
     """Complete a specification for a dataset, inferring what `inputs` leaves out.
 
@@ -112,20 +116,23 @@ def inspect(
     `decide` receives every question in doubt at once and returns the answers it has, by path.
     Without an answer the best guess is taken, or refused if `strict`. `plan`, `run` and `repeat`
     guess; pass them the result of this function to do otherwise.
+
+    Candidates that are only described are written by the model and tried in `backend`, which must
+    be a container. `approve` receives each one that passed, and says whether to use it.
     """
     if isinstance(specification, BoundSpecification):
         if inputs is not None:
             raise ValueError("this specification already has the inputs of a dataset")
         return specification
     reached, reason = lifecycle.reach(specification, broker)
+    controls, journal = Controls(backend, reached), Journal(specification.budget.llm_requests)
     if reached is None:
         off = specification.model_copy(update={"llm": None})
-        bound = infer(off, data, inputs, decide, strict=strict)
+        bound = author(infer(off, data, inputs, decide, strict=strict), controls, journal)
         if reason is None:
             return bound
         note = Decision(path="assistance", answer="off", reason=reason)
         return bound.model_copy(update={"inferred": (*bound.inferred, note)})
-    journal = Journal(specification.budget.llm_requests)
     ask = partial(reached.ask, journal=journal)
     policy = specification.assistance
     look = partial(consult, llm=reached.llm, ask=ask)
@@ -133,6 +140,7 @@ def inspect(
     bound = infer(
         specification, data, inputs, decide, strict=strict, consult=look if wanted else None
     )
+    bound = author(bound, controls, journal, approve)
     return bound.model_copy(update={"exchanges": tuple(journal.exchanges)})
 
 
@@ -142,6 +150,7 @@ def assist(
     inputs: Inputs | None = None,
     *,
     broker: Broker | None = None,
+    backend: Backend | None = None,
 ) -> BoundSpecification:
     """Complete a specification with all that its model says from facts about development rows.
 
@@ -149,7 +158,7 @@ def assist(
     Values are described only for columns that raise no privacy concern. `plan` and `run` do this
     by themselves; use it to see or save the result, which then needs no model.
     """
-    spec = inspect(data, specification, inputs, broker=broker)
+    spec = inspect(data, specification, inputs, broker=broker, backend=backend)
     preflight(spec, data)
     journal = Journal(spec.budget.llm_requests, spec.exchanges)
     spec = lifecycle.assist(data, spec, Controls(broker=broker), journal)
@@ -162,13 +171,14 @@ def plan(
     inputs: Inputs | None = None,
     *,
     broker: Broker | None = None,
+    backend: Backend | None = None,
 ) -> PlanningReport:
     """Enumerate admissible plans from facts about the development rows only.
 
     If a language model can be reached, it is first asked as `assist` does and, unless
     `search.prioritizer` says otherwise, the plans it prefers are proposed first.
     """
-    spec = assist(data, specification, inputs, broker=broker)
+    spec = assist(data, specification, inputs, broker=broker, backend=backend)
     journal = Journal(spec.budget.llm_requests, spec.exchanges)
     return lifecycle.plan(data, spec, Controls(broker=broker), journal)
 
@@ -187,7 +197,7 @@ def run(
 ) -> RunReport:
     """Plan, search within budget and, unless told otherwise, finalize the winner."""
     controls = Controls(backend, broker, observer, cancel or Flag(), finalize)
-    spec = inspect(data, specification, inputs, broker=broker)
+    spec = inspect(data, specification, inputs, broker=broker, backend=backend)
     return lifecycle.start(data, spec, runs_dir, controls)
 
 
@@ -207,7 +217,7 @@ def repeat(
 
     Budgets apply to each repeat. The first keeps the specified seeds.
     """
-    spec = inspect(data, specification, inputs, broker=broker)
+    spec = inspect(data, specification, inputs, broker=broker, backend=backend)
     preflight(spec, data)
     controls = Controls(backend, broker, observer, cancel or Flag(), finalize)
     return repeats.start_repeats(data, spec, runs_dir, controls)
@@ -362,7 +372,14 @@ def export_pipeline(directory: Path, destination: Path, plan: str | None = None)
 
     Without a plan's fingerprint, it is the pipeline of the best configuration.
     """
-    unedited(read_run(Path(directory)), plan).write(destination)
+    report = read_run(Path(directory))
+    edit = unedited(report, plan)
+    edit.write(destination)
+    for item in report.request.written:
+        if item.source is not None and item.module in edit.source:
+            file = destination.joinpath(*item.module.split(".")).with_suffix(".py")
+            file.parent.mkdir(exist_ok=True)
+            file.write_text(item.source, encoding="utf-8", newline="\n")
 
 
 def preview_revision(

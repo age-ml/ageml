@@ -86,6 +86,7 @@ class Session:
             bindings=bindings,
             columns=self.request.columns,
             probabilities=METRICS[self.request.evaluation.metric].needs_probabilities,
+            written=tuple(w for w in self.request.written if w.module in source),
         )
 
     def labels(self, rows: Sequence[int]) -> "pd.Series | None":

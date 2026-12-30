@@ -40,15 +40,16 @@ ageml run --data churn.csv --target churned
 No configuration needed. AGE-ML works out the rest, and tells you why:
 
 ~~~text
+assistance: gemma4:31b (http://localhost:11434)
 task: classification (churned has values that are not numbers)
 metric: balanced_accuracy (the default for classification)
 numeric: age, income (numbers)
 ignored: customer (a row number)
-datetime, or maybe time: since (dates)
-categorical: country, plan (text)
+plan: ordinal (according to the model: basic < plus < pro)
+rule few-rows-suit-simple-models: applies (The dataset has 480 development rows.)
 ...
-best validation balanced_accuracy: 0.882378
-test balanced_accuracy: 0.896649
+best validation balanced_accuracy: 0.871078
+test balanced_accuracy: 0.868347
 ~~~
 
 Then use the model on new data:
@@ -116,6 +117,15 @@ ageml run --data churn.csv --target churned --assistance-mode off    # or not at
 It says what columns mean, which values are worth trying, what your plain-language rules imply for
 this table, and which pipelines to try first. It never sees test rows, and it cannot step outside your
 specification. [What it does, what it sees and how to turn it down](docs/language-models.md).
+
+Something no library has? Describe it, and the model writes it. Its code is tested in a container, reviewed
+by a model, and used [only if you approve](docs/language-models.md#components-in-your-own-words):
+
+~~~yaml
+candidates:
+  rare_grouper: {describe: "Replace categories with fewer than min_rows rows by 'other'.", min_rows: [5, 20]}
+  XGBClassifier: {runtime: xgboost, max_depth: [3, 6]}
+~~~
 
 It can also write the pipelines, with `--generation-source llm`. Its code is checked against the plan
 and runs in a container without a network, which needs Podman and the

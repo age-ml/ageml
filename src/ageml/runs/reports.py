@@ -6,7 +6,7 @@ from functools import cached_property
 from pathlib import Path
 from typing import Literal
 
-from ageml.components import METRICS
+from ageml.components import METRICS, Written
 from ageml.domain import (
     CodeRevision,
     ColumnRoles,
@@ -59,6 +59,7 @@ class Request(Record):
     generation: GenerationPolicy = GenerationPolicy()
     llm: LLM | None = None
     explicit: tuple[Proposal, ...] = ()
+    written: tuple[Written, ...] = ()  # what its pipelines may import besides libraries
 
     @classmethod
     def of(cls, spec: BoundSpecification) -> "Request":

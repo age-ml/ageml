@@ -1,10 +1,12 @@
 """Specifications and dataset inputs as YAML that a person can edit and load again."""
 
 import io
+import json
 from collections.abc import Iterator
 from typing import Any
 
 from ruamel.yaml import YAML
+from ruamel.yaml.scalarstring import LiteralScalarString
 
 from ageml.components import catalog
 from ageml.specification.records import BoundSpecification, Specification
@@ -34,7 +36,12 @@ def dump_specification(bound: BoundSpecification) -> str:
     in its inputs, so the result can serve similar ones.
     """
     spec, _ = applicable(bound)
-    content = spec.model_dump(mode="json")
+    text = spec.model_dump_json(exclude={"written"})
+    written = [item for item in spec.written if json.dumps(item.candidate_id) in text]
+    for item in written:  # the file itself says which one a name means
+        text = text.replace(json.dumps(item.candidate_id), json.dumps(item.name))
+    uses = {item.name: item.candidate_id for item in written}
+    content = json.loads(text)
     settings = {name: content[name] for name in SETTINGS}
     lines = [f"# For {bound.task}; what does not apply to the dataset was left out.", "version: 1"]
     if spec.name is not None:
@@ -49,10 +56,20 @@ def dump_specification(bound: BoundSpecification) -> str:
     if spec.blocks:
         lines.append("blocks:")
         lines += [f"  {_flow(n)}: {_flow(_block(b))}" for n, b in content["blocks"].items()]
-    lines += ["steps:", *_steps(spec, content["steps"])]
+    lines += ["steps:", *_steps(spec, content["steps"], uses)]
     if rules := content["constraints"]:
         lines += ["constraints:", *_rules(rules)]
+    if written:
+        lines.append("# Written by a language model, and run only in a container:")
+        listed = [_stated(item.model_dump(mode="json")) for item in written]
+        lines += _yaml({"written": listed}, flow=False).splitlines()
     return "\n".join(lines) + "\n"
+
+
+def _stated(item: dict[str, Any]) -> dict[str, Any]:
+    source = item.pop("source")
+    kept = {name: value for name, value in item.items() if value not in (None, [], False)}
+    return kept | ({"source": LiteralScalarString(source)} if source else {})
 
 
 def _yaml(content: Any, *, flow: bool) -> str:
@@ -61,6 +78,10 @@ def _yaml(content: Any, *, flow: bool) -> str:
     yaml.default_flow_style = flow
     yaml.allow_unicode = True
     yaml.width = 10**9
+    yaml.representer.add_representer(
+        LiteralScalarString,
+        lambda to, text: to.represent_scalar("tag:yaml.org,2002:str", text, style="|"),
+    )
     buffer = io.StringIO()
     yaml.dump(content, buffer)
     return buffer.getvalue()
@@ -90,7 +111,7 @@ def _block(block: dict[str, Any]) -> Any:
     return {"optional": True, form: parts} if block["optional"] else {form: parts}
 
 
-def _steps(spec: Specification, steps: dict[str, Any]) -> Iterator[str]:
+def _steps(spec: Specification, steps: dict[str, Any], written: dict[str, str]) -> Iterator[str]:
     for name, step in steps.items():
         yield f"  {_flow(name)}:"
         if step["optional"]:
@@ -100,8 +121,9 @@ def _steps(spec: Specification, steps: dict[str, Any]) -> Iterator[str]:
             yield f"      {use}:"
             for parameter, domain in domains.items():
                 yield f"        {parameter}: {_flow(_domain(domain))}"
-            for parameter, accepted, default in catalog.parameters(use):
-                if parameter not in spec.steps[name].candidates[use]:
+            full = written.get(use, use)
+            for parameter, accepted, default in catalog.parameters(full):
+                if parameter not in spec.steps[name].candidates[full]:
                     yield f"        # {parameter}: {accepted}; default {default}"
 
 

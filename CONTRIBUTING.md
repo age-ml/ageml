@@ -23,6 +23,12 @@ uv run poe worker-image    # makes localhost/ageml-worker
 ageml run --data churn.csv --target churned --generation-source llm --image localhost/ageml-worker
 ~~~
 
+Libraries that a specification names as a `runtime` go into an image of their own:
+
+~~~bash
+uv run python scripts/worker_image.py --tag localhost/ageml-xgboost --install xgboost==3.5.0
+~~~
+
 ## More checks
 
 ~~~bash

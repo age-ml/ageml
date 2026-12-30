@@ -5,11 +5,12 @@ from pathlib import Path
 from typing import IO, Any, Literal
 
 import pandas as pd
-from pydantic import TypeAdapter
+from pydantic import Field, TypeAdapter
 
-from ageml.domain import Binding, ColumnRoles, Outcome, Record
+from ageml.components import Written
+from ageml.domain import Binding, ColumnRoles, Named, Outcome, Record, Value
 
-type Mode = Literal["evaluate", "refit", "predict"]
+type Mode = Literal["evaluate", "refit", "predict", "look", "check"]
 
 OUTCOME: TypeAdapter[Outcome] = TypeAdapter(Outcome)
 FILE_OUTCOME = "outcome.json"
@@ -17,13 +18,18 @@ FILE_MODEL = "model.pkl"
 
 
 class Job(Record):
-    """`evaluate` fits and predicts, `refit` fits and saves, `predict` loads and predicts."""
+    """`evaluate` fits and predicts, `refit` fits and saves, `predict` loads and predicts.
+
+    `look` finds what the library of the one written component says, and `check` tries it.
+    """
 
     mode: Mode = "evaluate"
-    source: str
-    bindings: tuple[Binding, ...]
-    columns: ColumnRoles
+    source: str = ""
+    bindings: tuple[Binding, ...] = ()
+    columns: ColumnRoles = Field(default_factory=ColumnRoles)
     probabilities: bool = False
+    written: tuple[Written, ...] = ()  # which its source or model imports
+    values: Named[tuple[Value, ...]] = Field(default_factory=dict, validate_default=True)
 
     def write(
         self,

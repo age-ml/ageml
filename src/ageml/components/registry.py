@@ -34,6 +34,7 @@ class Component:
     seed_parameter: str | None = None
     missing: Literal["removes", "keeps", "rejects"] = "keeps"  # what it does with missing values
     probabilities: bool = True  # whether a classifier can predict them
+    refused: str | None = None  # why it cannot be used although a specification names it
 
     @property
     def module(self) -> str:

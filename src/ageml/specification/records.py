@@ -11,10 +11,19 @@ from pydantic import (
     Field,
     PlainSerializer,
     Tag,
+    ValidationError,
     model_validator,
 )
 
-from ageml.components import COMPONENTS, RANGES, folded, latest
+from ageml.components import (
+    COMPONENTS,
+    RANGES,
+    Written,
+    folded,
+    is_path,
+    latest,
+    task_of,
+)
 from ageml.domain import (
     Choices,
     ColumnKind,
@@ -108,7 +117,7 @@ class Step(Record):
         Named[Named[DomainSpec]],
         BeforeValidator(
             _candidates,
-            json_schema_input_type=dict[str, dict[str, DomainSpec | Auto] | Auto | None],
+            json_schema_input_type=dict[str, dict[str, DomainSpec | str] | Auto | None],
         ),
     ] = Field(min_length=1)
     # Which were declared `auto`, by candidate; `any` for all its parameters.
@@ -300,6 +309,81 @@ class Judgment(Record):
     failure: LLMFailure | None = None
 
 
+SCIKIT_LEARN = ("scikitlearn", "sklearn")
+
+
+def _new_candidate(use: str, declared: Mapping[Any, Any]) -> tuple[Written | None, dict[Any, Any]]:
+    """A candidate that no library offers as it is, and the values to try for its parameters."""
+    values = {k: v for k, v in declared.items() if k not in ("describe", "runtime")}
+    describe, runtime = declared.get("describe"), declared.get("runtime")
+    if isinstance(runtime, str) and folded(runtime) in SCIKIT_LEARN:
+        runtime = None
+    if is_path(use) or (runtime is None and describe is None):
+        return None, values  # a class that can be used as it is
+    if latest(use) != use:
+        raise ValueError(f"{use} is already {latest(use)}; give what you describe another name")
+    try:
+        task = values.pop("task", None) or task_of(use)
+        named = tuple(sorted(map(str, values)))
+        given = {"describe": describe, "runtime": runtime, "task": task, "parameters": named}
+        return Written.model_validate({"name": use, **given}), values
+    except ValidationError as error:
+        found = error.errors()[0]
+        raise ValueError(f"{use}.{'.'.join(map(str, found['loc']))}: {found['msg']}") from None
+
+
+def _with_written(raw: Mapping[str, Any]) -> Any:
+    """Give the candidates to be written, or written before, the names by which all else goes."""
+    written = {}
+    for item in raw.get("written") or ():
+        known = item if isinstance(item, Written) else Written.model_validate(as_tuples(item))
+        written[known.candidate_id] = known
+    steps: dict[Any, Any] = {}
+    for name, step in raw["steps"].items():
+        steps[name] = step
+        if not isinstance(step, Mapping) or not isinstance(step.get("candidates"), Mapping):
+            continue
+        candidates = {}
+        for use, declared in step["candidates"].items():
+            values = declared
+            if isinstance(declared, Mapping) and declared.keys() & {"describe", "runtime"}:
+                new, values = _new_candidate(str(use), declared)
+                if new is not None:
+                    written[new.candidate_id] = new
+            candidates[use] = values
+        steps[name] = {**step, "candidates": candidates}
+    if not written:
+        return as_tuples({**raw, "steps": steps})
+    names = {folded(item.name): use for use, item in written.items()}
+    if len(names) < len(written):
+        raise ValueError("two candidates have the same name but different descriptions")
+
+    def full(use: Any) -> Any:
+        if isinstance(use, list | tuple):
+            return type(use)(full(item) for item in use)
+        return names.get(folded(use), use) if isinstance(use, str) else use
+
+    def renamed(rule: Any) -> Any:
+        if not isinstance(rule, Mapping):
+            return rule
+        parts = {
+            part: {k: v if k in ("data", "semantic") else full(v) for k, v in uses.items()}
+            for part, uses in rule.items()
+            if part in ("if", "require", "forbid") and isinstance(uses, Mapping)
+        }
+        return {**rule, **parts}
+
+    for name, step in steps.items():
+        if isinstance(step, Mapping) and isinstance(step.get("candidates"), Mapping):
+            candidates = {full(use): values for use, values in step["candidates"].items()}
+            steps[name] = {**step, "candidates": candidates}
+    rules = raw.get("constraints")
+    if isinstance(rules, Mapping):
+        rules = {name: renamed(rule) for name, rule in rules.items()}
+    found = {"steps": steps, "constraints": rules or {}, "written": (*written.values(),)}
+    return as_tuples({**raw, **found})
+
+
 class Specification(Record):
     """What pipelines to try and how to compare them, for any dataset it suits."""
 
@@ -317,6 +401,13 @@ class Specification(Record):
     blocks: Named[Block] = Field(default_factory=dict, validate_default=True)
     steps: Named[Step] = Field(min_length=1)
     constraints: Named[Rule] = Field(default_factory=dict, validate_default=True)
+    written: tuple[Written, ...] = ()  # candidates that a model writes, or wrote
+
+    @model_validator(mode="before")
+    @classmethod
+    def _candidates_to_write(cls, raw: Any) -> Any:
+        readable = isinstance(raw, Mapping) and isinstance(raw.get("steps"), Mapping)
+        return _with_written(raw) if readable else raw
 
 
 class Inputs(ColumnRoles):

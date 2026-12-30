@@ -41,7 +41,7 @@ from ageml.specification.records import (
     Verdict,
     as_tuples,
 )
-from ageml.specification.structure import Node, applicable, structure, taken
+from ageml.specification.structure import Node, applicable, received, structure, taken
 from ageml.specification.values import (
     ISO,
     YEAR_LAST,
@@ -102,6 +102,7 @@ __all__ = [
     "load_specification",
     "plan_defects",
     "preflight",
+    "received",
     "rule_defects",
     "structure",
     "taken",

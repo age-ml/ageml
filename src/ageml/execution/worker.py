@@ -15,6 +15,7 @@ import pandas as pd
 
 from ageml.components import class_path
 from ageml.domain import Binding, Failure, Outcome, Success
+from ageml.execution.checking import check, install, look
 from ageml.execution.jobs import FILE_MODEL, FILE_OUTCOME, OUTCOME, Job
 from ageml.factory import BuildContext, Estimator
 
@@ -57,7 +58,15 @@ def execute(workspace: Path) -> Outcome:
     from sklearn.utils._param_validation import InvalidParameterError
 
     job = Job.model_validate_json((workspace / "job.json").read_text(encoding="utf-8"))
+    if job.mode == "look":
+        return look(job.written[0])
+    if job.mode == "check":
+        return check(job.written[0], job.values)
     observed: tuple[Binding, ...] = ()
+    try:
+        install(job.written)
+    except Exception as error:
+        return _failure("code-defect", error)
     if job.mode != "predict":
         try:
             estimator = build(job.source, BuildContext(job.bindings, job.columns))
