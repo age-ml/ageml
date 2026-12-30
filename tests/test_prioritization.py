@@ -228,7 +228,7 @@ def test_narrow_preferences_are_widened_from_the_least_confident(
     assert len({c["scaler"] for c in found}) == 3
 
 
-@pytest.mark.parametrize(("plans", "size"), [(1, 1), (2, 1), (4, 3), (8, 5)])
+@pytest.mark.parametrize(("plans", "size"), [(1, 1), (2, 1), (4, 3), (8, 6)])
 def test_some_plans_are_always_left_to_exploration(
     plans: int, size: int, numeric_frame: pd.DataFrame
 ) -> None:

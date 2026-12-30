@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import threading
+from collections import Counter
 from collections.abc import Callable
 from functools import partial
 from pathlib import Path
@@ -226,6 +227,115 @@ def test_a_dropped_plan_is_never_proposed_again(strategy: str) -> None:
             search.tell(proposal, 1.0)
     search.drop(first.fingerprint)  # its unanswered proposal must not block the search
     assert [p.plan for p in drive(search, 9)] == [second] * 4
+
+
+GOOD = {"n2": 0.9, "n0": 0.6, "n3": 0.5, "n1": None}  # n1 always fails
+
+
+def make_adaptive(strategy: str = "random", **options: Any) -> Search:
+    values = Choices(values=tuple(i / 100 for i in range(1, 80)))
+    plans = [make_plan(f"n{i}", alpha=values) for i in range(4)]
+    policy = SearchPolicy.model_validate({"strategy": strategy, "turns": "adaptive"})
+    return Search(plans, policy, 0, **{"greater_is_better": True, **options})
+
+
+def owner(proposal: Proposal) -> str:
+    return proposal.plan.nodes[0].node_id
+
+
+@pytest.mark.parametrize("strategy", ["grid", *ADAPTIVE])
+@pytest.mark.parametrize("greater_is_better", [True, False])
+def test_adaptive_turns_favour_plans_that_score_well(
+    strategy: str, greater_is_better: bool
+) -> None:
+    def objective(proposal: Proposal) -> float | None:
+        score = GOOD[owner(proposal)]
+        return score if greater_is_better or score is None else -score
+
+    search = make_adaptive(strategy, greater_is_better=greater_is_better)
+    asked = [owner(p) for p in drive(search, 52, objective)]
+    assert asked[:4] == ["n0", "n1", "n2", "n3"]  # each is tried before any is favoured
+    counts = Counter(asked)
+    assert [name for name, _ in counts.most_common()] == list(GOOD)
+    # Turns are shared as 1, 1/2, 1/3 and 1/4, so no plan is given up.
+    assert counts["n2"] in (24, 25, 26) and counts["n1"] >= 5
+
+
+def test_adaptive_turns_follow_the_best_score_of_a_plan() -> None:
+    """A plan whose luck changes overtakes one that only started well."""
+    search = make_adaptive()
+    tries: Counter[str] = Counter()
+
+    def objective(proposal: Proposal) -> float:
+        tries[owner(proposal)] += 1
+        return {"n0": 0.6, "n1": 0.1 if tries["n1"] < 3 else 0.9}.get(owner(proposal), 0.0)
+
+    late = [owner(p) for p in drive(search, 80, objective)][-20:]
+    assert Counter(late).most_common(1)[0][0] == "n1"
+
+
+def test_adaptive_turns_learn_between_batches_only() -> None:
+    def objective(proposal: Proposal) -> float | None:
+        return GOOD[owner(proposal)]
+
+    sequential = drive(make_adaptive(), 24, objective)
+    search = make_adaptive()
+    asked: list[Proposal] = []
+    while len(asked) < 24:
+        batch = [p for _ in range(4) if (p := search.ask()) is not None]
+        assert len(batch) == 4 and search.ask() is None
+        for proposal in reversed(batch):
+            search.tell(proposal, objective(proposal))
+        asked += batch
+    assert asked == sequential
+    for cut in (1, 4, 6, 13):
+        assert drive(make_adaptive(recorded=sequential[:cut]), 24, objective) == sequential
+
+
+@pytest.mark.parametrize("policy", [{"strategy": "tpe"}, {"turns": "adaptive"}])
+def test_a_batch_of_one_is_waited_for_too(policy: dict[str, Any]) -> None:
+    plans = [make_plan(f"n{i}", alpha=Choices(values=(0.1, 0.2, 0.3))) for i in range(2)]
+    settings = SearchPolicy.model_validate({"batch": 1, **policy})
+    search = Search(plans, settings, 0, greater_is_better=True)
+    first = search.ask()
+    assert first is not None and search.ask() is None
+    search.tell(first, 0.5)
+    assert search.ask() is not None
+
+
+def test_adaptive_turns_still_cover_a_finite_space() -> None:
+    plans = [make_plan(f"n{i}", alpha=Choices(values=(0.1, 0.2, 0.3))) for i in range(3)]
+    policy = SearchPolicy(turns="adaptive")
+    asked = drive(Search(plans, policy, 0, greater_is_better=True), 99, lambda _: 0.5)
+    assert Counter(map(owner, asked)) == {"n0": 3, "n1": 3, "n2": 3}
+
+
+def test_a_shortlist_keeps_its_turns_when_they_are_adaptive() -> None:
+    first = make_adaptive()
+    names = {owner(p): p.plan.fingerprint for p in drive(first, 4)}
+    search = make_adaptive(shortlist=[names["n0"], names["n1"]])
+    asked = [owner(p) for p in drive(search, 40, lambda p: GOOD[owner(p)])]
+    assert set(asked[:3]) == {"n0", "n1"}
+    counts = Counter(asked)
+    assert counts["n0"] > counts["n1"] and counts["n0"] + counts["n1"] == 30
+
+
+@pytest.mark.parametrize("strategy", ["random", "tpe"])
+def test_workers_do_not_change_adaptive_turns(
+    strategy: str, numeric_frame: pd.DataFrame, tmp_path: Path
+) -> None:
+    search = {"strategy": strategy, "batch": 3, "turns": "adaptive"}
+    one, four = (
+        run(
+            numeric_frame,
+            make_ranged(strategy, search=search, execution={"workers": workers}),
+            runs_dir=tmp_path,
+            backend=ScoringBackend(),
+        )
+        for workers in (1, 4)
+    )
+    assert one.proposals == four.proposals and len(one.proposals) == 14
+    assert one.request.search.turns == "adaptive"
 
 
 def make_ranged(strategy: str, **sections: Any) -> Any:
