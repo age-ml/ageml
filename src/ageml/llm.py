@@ -39,6 +39,7 @@ class LLM(Record):
     api_key_env: str | None = None
     temperature: float = Field(default=defaults.LLM_TEMPERATURE, ge=0, le=2)
     seed: int | None = Field(default=None, ge=0, lt=2**31)
+    thinking: bool | None = None  # reason before answering; None leaves it to the model
     max_output_tokens: int = Field(default=defaults.LLM_MAX_OUTPUT_TOKENS, ge=1)
     timeout: Duration = Field(default=defaults.LLM_TIMEOUT, gt=0)
     max_attempts: int = Field(default=defaults.LLM_ATTEMPTS, ge=1)
@@ -52,13 +53,15 @@ class LLM(Record):
             raise ValueError("base_url must be an HTTP(S) URL")
         if url.username or url.password or url.query or url.fragment:
             raise ValueError("base_url cannot carry credentials, a query or a fragment")
+        if self.thinking is not None and self.provider != "ollama":
+            raise ValueError("thinking can be set only for ollama")
         return self
 
 
 class LLMRequest(Record):
     """Everything that determines one request, including the prompt template's identity."""
 
-    purpose: Literal["generation", "repair", "judgment", "ranking"]
+    purpose: Literal["generation", "repair", "judgment", "preference"]
     subject: str  # the plan, rule or specification it is about
     llm: LLM
     prompt: str
@@ -273,6 +276,7 @@ def _ollama(request: LLMRequest, key: str | None) -> tuple[Completion, bool]:
             "stream": False,
             "format": json.loads(request.response_schema),
             "options": options,
+            **({} if llm.thinking is None else {"think": llm.thinking}),
         },
         {"Authorization": f"Bearer {key}"} if key else {},
         llm.timeout,

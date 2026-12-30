@@ -158,14 +158,17 @@ def main(argv: Sequence[str] | None = None) -> int:
             report = api.plan(data, specification)
             print(f"{report.status}: {len(report.plans)} plans")
             for planned in report.plans:
-                print("  " + " ".join(f"{c.step_id}={c.candidate_id}" for c in planned.selection))
-            if (ranking := report.ranking) is not None and ranking.answer is not None:
-                assert specification.llm is not None
-                print(f"shortlisted by {specification.llm.model}:")
-                for item in ranking.answer.ranking[: len(ranking.shortlist)]:
-                    print(f"  {item.plan} ({item.confidence:g}): {item.reason}")
-            elif ranking is not None and ranking.failure is not None:
-                print(f"no ranking ({ranking.failure.kind}): {ranking.failure.message}")
+                mark = "* " if planned.plan.fingerprint in report.shortlist else "  "
+                print(mark + " ".join(f"{c.step_id}={c.candidate_id}" for c in planned.selection))
+            if (advice := report.advice) is not None and specification.llm is not None:
+                for item in advice.answer.preferences if advice.answer else ():
+                    wanted = f"{item.step}={' or '.join(item.options)}"
+                    print(
+                        f"{specification.llm.model} prefers {wanted} "
+                        f"({item.confidence:g}): {item.reason}"
+                    )
+                if advice.failure is not None:
+                    print(f"no preferences ({advice.failure.kind}): {advice.failure.message}")
             if report.conflicting_rules:
                 print(f"conflicting rules: {', '.join(report.conflicting_rules)}")
             return 0 if report.plans else 1

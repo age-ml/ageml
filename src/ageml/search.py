@@ -87,10 +87,15 @@ class Search:
         for (name, _), _ in self.history:
             if name in counts:
                 counts[name] += 1
-        order = sorted(counts, key=counts.__getitem__)  # stable: ties keep plan order
-        if not self._exploring(len(self.history)):
-            preferred = [name for name in self.shortlist if name in counts]
-            order = list(dict.fromkeys([*sorted(preferred, key=counts.__getitem__), *order]))
+        exploring = self._exploring(len(self.history))
+        order = sorted(  # stable: ties keep plan order
+            counts,
+            key=lambda name: (
+                (counts[name], name in self.shortlist)
+                if exploring
+                else (name not in self.shortlist, counts[name])
+            ),
+        )
         for name in order:
             bindings = self._propose(name, counts[name], closed)
             if bindings is not None:

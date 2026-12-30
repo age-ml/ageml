@@ -1,60 +1,58 @@
-"""An LLM's suggestion of which admissible plans to try first, kept as evidence.
+"""An LLM's preferences among a specification's own options, kept as evidence.
 
-It chooses among plans that the solver has already admitted, so it can change only the order
-in which the search visits them. Any unusable answer leaves the seeded order as it is.
+The solver treats them as temporary rules for the plans to try first. They rank below every rule
+of the specification, so they can neither admit a plan nor exclude one.
 """
 
 import json
-from typing import TYPE_CHECKING
+from typing import Any
 
 from jinja2 import Environment, StrictUndefined
 from pydantic import Field
 
-from ageml.domain import Record, digest
+from ageml.domain import DataProfile, Record, digest
 from ageml.judgments import describe
 from ageml.llm import LLM, Ask, LLMFailure, LLMRequest
-from ageml.resources import FILE_RANKING_PROMPT
+from ageml.registry import COLUMN_TRANSFORMER
+from ageml.resources import FILE_PREFERENCE_PROMPT
+from ageml.rules import slots
 from ageml.specification import Specification
 
-if TYPE_CHECKING:
-    from ageml.planning import PlanningReport
-
-PROMPT_ID = "rank@1"
+PROMPT_ID = "prefer@1"
+OMITTED = "none"  # how an optional step is left out
 
 
-class Suggestion(Record):
-    plan: str  # its position in the planning report: p1, p2, ...
+class Preference(Record):
+    step: str
+    options: tuple[str, ...] = Field(min_length=1)
     reason: str
-    confidence: float = Field(ge=0, le=1)  # evidence only: models are poorly calibrated
+    confidence: float = Field(ge=0, le=1)  # settles conflicts between preferences
 
 
-class Suggestions(Record):
-    ranking: tuple[Suggestion, ...] = Field(min_length=1)
+class Preferences(Record):
+    preferences: tuple[Preference, ...] = Field(min_length=1)
 
 
-class Ranking(Record):
-    """What a model suggested, and the plans that the search prefers because of it."""
+class Advice(Record):
+    """What a model answered; without an answer, plans keep their seeded order."""
 
     request: str
-    shortlist: tuple[str, ...] = ()  # fingerprints, best first; empty after a failure
-    answer: Suggestions | None = None
+    answer: Preferences | None = None
     failure: LLMFailure | None = None
 
 
-def prioritize(spec: Specification, planning: "PlanningReport", llm: LLM, ask: Ask) -> Ranking:
-    """Ask once for a shortlist; one unknown or repeated plan discredits the whole answer."""
-    plans = {f"p{i}": planned for i, planned in enumerate(planning.plans, start=1)}
-    size = min(spec.search.shortlist, len(plans))
-    template = FILE_RANKING_PROMPT.read_text(encoding="utf-8")
-    described = {
-        name: {c.step_id: c.candidate_id for c in planned.selection if c.candidate_id}
-        for name, planned in plans.items()
+def advise(spec: Specification, facts: DataProfile, llm: LLM, ask: Ask) -> Advice | None:
+    """Ask once which options to try first, unless there is nothing to choose."""
+    choices = {
+        slot.step_id: [option or OMITTED for option in slot.options]
+        for slot in slots(spec)
+        if len(slot.options) > 1 and COLUMN_TRANSFORMER not in slot.options
     }
-    schema = Suggestions.model_json_schema()
-    schema["properties"]["ranking"]["maxItems"] = size
-    schema["$defs"]["Suggestion"]["properties"]["plan"]["enum"] = list(plans)
+    if not choices:
+        return None
+    template = FILE_PREFERENCE_PROMPT.read_text(encoding="utf-8")
     request = LLMRequest(
-        purpose="ranking",
+        purpose="preference",
         subject=spec.fingerprint,
         llm=llm,
         prompt=PROMPT_ID,
@@ -62,27 +60,50 @@ def prioritize(spec: Specification, planning: "PlanningReport", llm: LLM, ask: A
         text=Environment(undefined=StrictUndefined)
         .from_string(template)
         .render(
-            size=size,
             metric=spec.evaluation.metric,
-            facts=json.dumps(describe(spec, planning.profile), indent=1),
-            plans="\n".join(f"{name}: {json.dumps(steps)}" for name, steps in described.items()),
+            facts=json.dumps(describe(spec, facts), indent=1),
+            steps="\n".join(f"{step}: {json.dumps(uses)}" for step, uses in choices.items()),
         ),
-        response_schema=json.dumps(schema),
+        response_schema=json.dumps(_schema(choices)),
     )
     if isinstance(reply := ask(request), LLMFailure):
-        return Ranking(request=request.fingerprint, failure=reply)
+        return Advice(request=request.fingerprint, failure=reply)
     try:
-        answer = Suggestions.model_validate_json(reply.text)
-        named = [suggestion.plan for suggestion in answer.ranking]
-        if unknown := sorted(set(named) - set(plans)):
-            raise ValueError(f"unknown plans: {', '.join(unknown)}")
-        if len(set(named)) < len(named):
-            raise ValueError("a plan is ranked twice")
+        answer = Preferences.model_validate_json(reply.text)
+        _check(answer, choices)
     except ValueError as error:  # pydantic's ValidationError included
         failure = LLMFailure(kind="invalid-response", message=str(error))
-        return Ranking(request=request.fingerprint, failure=failure)
-    return Ranking(
-        request=request.fingerprint,
-        shortlist=tuple(plans[name].plan.fingerprint for name in named[:size]),
-        answer=answer,
-    )
+        return Advice(request=request.fingerprint, failure=failure)
+    return Advice(request=request.fingerprint, answer=answer)
+
+
+def _check(answer: Preferences, choices: dict[str, list[str]]) -> None:
+    """One mistake discredits the whole answer: providers may ignore the schema."""
+    steps = [preference.step for preference in answer.preferences]
+    if len(set(steps)) < len(steps):
+        raise ValueError("a step is named twice")
+    for preference in answer.preferences:
+        if unknown := sorted(set(preference.options) - set(choices.get(preference.step, ()))):
+            raise ValueError(f"{preference.step} has no option {', '.join(unknown)}")
+
+
+def _schema(choices: dict[str, list[str]]) -> dict[str, Any]:
+    """Tie the options to their step, which the records alone cannot express."""
+
+    def preference(step: str, options: list[str]) -> dict[str, Any]:
+        listed = {"type": "array", "items": {"enum": options}, "minItems": 1}
+        properties = {
+            "step": {"enum": [step]},
+            "options": listed,
+            "reason": {"type": "string"},
+            "confidence": {"type": "number"},
+        }
+        return {"type": "object", "properties": properties, "required": list(properties)}
+
+    items = {"anyOf": [preference(step, options) for step, options in choices.items()]}
+    listed = {"type": "array", "items": items, "minItems": 1, "maxItems": len(choices)}
+    return {
+        "type": "object",
+        "properties": {"preferences": listed},
+        "required": ["preferences"],
+    }

@@ -1,8 +1,10 @@
 """Bounded, seeded production of admissible plans with an independently checked solver."""
 
+import itertools
+import math
 import random
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator, Sequence
 from typing import Any, Literal
 
 import pandas as pd
@@ -11,7 +13,7 @@ import z3
 from ageml.compilation import build_plan, unhandled_missing, validate_plan
 from ageml.domain import DataProfile, PipelinePlan, Record
 from ageml.judgments import Judgment
-from ageml.prioritization import Ranking
+from ageml.prioritization import OMITTED, Advice, Preference
 from ageml.registry import component
 from ageml.rules import Outcome, Slot, admissible, data_holds, judge, slots
 from ageml.specification import Atom, Rule, Specification
@@ -44,7 +46,8 @@ class PlanningReport(Record):
     conflicting_rules: tuple[str, ...] = ()
     unresolved_rules: tuple[str, ...] = ()
     judgments: tuple[Judgment, ...] = ()
-    ranking: Ranking | None = None
+    advice: Advice | None = None
+    shortlist: tuple[str, ...] = ()  # fingerprints of the plans that follow the advice
 
 
 def profile(spec: Specification, development: pd.DataFrame) -> DataProfile:
@@ -80,6 +83,7 @@ class _Solver:
         self.context = z3.Context()
         self.solver: Any = z3.Solver(ctx=self.context)
         self.phase: tuple[Any, ...] = ()
+        self.wanted: list[Any] = []
         self.options: dict[tuple[str, str | None], Any] = {
             (slot.step_id, option): z3.Bool(f"{index}/{position}", self.context)
             for index, slot in enumerate(self.slots)
@@ -150,7 +154,7 @@ class _Solver:
         if remaining <= 0:
             raise _Deadline
         self.solver.set("timeout", max(1, int(remaining * 1000)))
-        answer = self.solver.check(*self.phase, *assumptions)
+        answer = self.solver.check(*self.phase, *self.wanted, *assumptions)
         if answer == z3.unknown:
             raise _Deadline
         return bool(answer == z3.sat)
@@ -177,6 +181,31 @@ class _Solver:
         self.solver.add(z3.Implies(preferred, z3.And(*self.soft, self.context)))
         self.phase = (preferred,) if active else ()
 
+    def preferred(
+        self, preferences: Sequence[Preference], rng: random.Random
+    ) -> Iterator[dict[str, str | None]]:
+        """Sample plans as if the preferences were rules, giving up the least confident first.
+
+        Soft rules outrank preferences, and one that contradicts a surer one is ignored.
+        """
+        self.prefer(bool(self.soft))
+        if not self.satisfiable():
+            self.prefer(False)
+        # Models tend to list steps in pipeline order, whatever order they are asked for.
+        for preference in sorted(preferences, key=lambda p: -p.confidence):
+            options = (None if option == OMITTED else option for option in preference.options)
+            wanted = z3.Or(*(self.options[preference.step, o] for o in options), self.context)
+            # Assumptions must be literals.
+            literal = z3.Bool(f"preference/{preference.step}", self.context)
+            self.solver.add(z3.Implies(literal, wanted))
+            if self.satisfiable(literal):
+                self.wanted.append(literal)
+        while self.wanted:
+            if (selection := self.sample(rng)) is not None:
+                yield selection
+            else:
+                self.wanted.pop()
+
     def conflicting_rules(self) -> tuple[str, ...]:
         """Rules of the latest unsatisfiable core."""
         names = (str(name) for name in self.solver.unsat_core())
@@ -184,18 +213,35 @@ class _Solver:
 
 
 def enumerate_plans(
-    spec: Specification, facts: DataProfile, *, clock: Callable[[], float] = time.monotonic
+    spec: Specification,
+    facts: DataProfile,
+    preferences: Sequence[Preference] = (),
+    *,
+    clock: Callable[[], float] = time.monotonic,
 ) -> PlanningReport:
-    """Propose admissible plans, those meeting every soft rule first, within the budget."""
+    """Propose admissible plans, those meeting every soft rule first, within the budget.
+
+    Plans that follow the preferences form a shortlist before all others, never the whole report.
+    """
     deadline = clock() + spec.budget.max_planning_time
     rng = random.Random(spec.seeds.planning)
     plans: list[PlannedPipeline] = []
     conflicts: tuple[str, ...] = ()
     status: Literal["complete", "bounded", "truncated", "unsatisfiable"] = "complete"
     solver = _Solver(spec, facts, lambda: deadline - clock())
+    shortlisted = 0
     try:
         if not solver.satisfiable():
             status, conflicts = "unsatisfiable", solver.conflicting_rules()
+        elif preferences:
+            others = math.ceil(spec.budget.plans * spec.search.exploration)
+            size = min(spec.search.shortlist, max(1, spec.budget.plans - others))
+            # Its own generator leaves the other plans in their usual order.
+            separate = random.Random(f"{spec.seeds.planning}/preferred")
+            for wanted in itertools.islice(solver.preferred(preferences, separate), size):
+                plans.append(_planned(spec, wanted, facts))
+                shortlisted += 1
+            solver.wanted = []
         for preferring in (True, False) if solver.soft else (False,):
             if status != "complete":
                 break
@@ -214,6 +260,7 @@ def enumerate_plans(
         profile=facts,
         conflicting_rules=conflicts,
         unresolved_rules=tuple(unresolved),
+        shortlist=tuple(planned.plan.fingerprint for planned in plans[:shortlisted]),
     )
 
 

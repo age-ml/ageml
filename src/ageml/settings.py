@@ -62,9 +62,11 @@ class SearchPolicy(Record):
 
     strategy: Literal["grid", "random", "tpe"] = defaults.SEARCH_STRATEGY
     batch: int = Field(default=defaults.SEARCH_BATCH, ge=1)  # configurations per TPE batch
-    prioritizer: Literal["none", "llm"] = defaults.PRIORITIZER  # who shortlists plans
-    shortlist: int = Field(default=defaults.SHORTLIST, ge=1)  # plans at most
-    exploration: float = Field(default=defaults.EXPLORATION, gt=0, le=1)  # turns ignoring it
+    prioritizer: Literal["none", "llm"] = defaults.PRIORITIZER  # who says what to try first
+    shortlist: int = Field(default=defaults.SHORTLIST, ge=1)  # preferred plans at most
+    exploration: float = Field(
+        default=defaults.EXPLORATION, gt=0, le=1
+    )  # share of turns for all plans
 
 
 class GenerationPolicy(Record):

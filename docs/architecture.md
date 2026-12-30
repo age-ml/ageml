@@ -103,10 +103,10 @@ Optuna version that made it, before its configuration is admitted. The coordinat
 configuration's outcome once: its aggregate when every seed and fold is in, or none when it can
 no longer have one. Failure is feedback and never a request for new source.
 
-`prioritization` asks a model for a shortlist of the plans the solver admitted, and stores it with
-the planning report. `Search` turns it into a schedule: a turn is exploration or not by its
-position alone, so the schedule needs no state either. Names outside the report are rejected
-before the search sees them, and the search ignores any plan it does not have.
+`prioritization` asks a model which options to try first. `planning` adds them to the solver as
+assumptions while it samples the shortlist, then drops them, so a preference has no way to admit or
+exclude a plan. `Search` turns the shortlist into a schedule: a turn is exploration or not by its
+position alone, so the schedule needs no state either.
 
 Search is per plan, and plans share the budget by turns. There is no asynchronous mode and no
 pruning, as no component exposes intermediate results yet.

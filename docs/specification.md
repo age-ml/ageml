@@ -194,7 +194,7 @@ llm:
   base_url: http://localhost:11434   # the default for ollama
   # api_key_env: GEMINI_API_KEY      # names a variable; keys are never written here
 generation: {source: llm, repairs: 2}
-budget: {llm_requests: 50}    # judgments, ranking, generation, repairs and retries together
+budget: {llm_requests: 50}    # judgments, preferences, generation, repairs and retries together
 ~~~
 
 With `generation.source: llm` a model completes one factory per plan. The template writes the
@@ -209,6 +209,8 @@ pass `--image`, or `backend=ContainerBackend(image)`.
 `Broker` to several runs to share that limit; separate processes do not share it.
 `temperature`, `seed`, `max_output_tokens`, `timeout` and `max_attempts` are optional.
 A seed is only forwarded: providers do not guarantee the same answer twice.
+With Ollama, `thinking: false` stops models that support it from reasoning before every answer.
+That is much faster and may change the answers; by default the model decides.
 
 ## Evaluation
 
@@ -278,21 +280,26 @@ proposals.
 
 ~~~yaml
 search: {strategy: random, prioritizer: llm, shortlist: 5, exploration: 0.25}
-budget: {trials: 20, plans: 40}   # more plans than the search could try
-llm: {model: gemma4:31b}
+llm: {model: gemma4:31b, thinking: false}
 ~~~
 
-With `prioritizer: llm` a model is asked once, before the search, which admissible plans look most
-promising. It sees the plans, the metric, the names and roles of the feature and target columns,
-and aggregate facts about the development rows; never values, test rows or scores. The first
-`shortlist` plans it names share the turns that would otherwise go to all. An `exploration` share
-of turns, which cannot be zero, still follows the usual order over every plan.
+With `prioritizer: llm` a model is asked once, before planning, which options it would try first in
+the steps where it matters, such as `model: [random_forest_classifier@1, ada_boost_classifier@1]`.
+It sees the steps and their options, the metric, the names and roles of the feature and target
+columns, and aggregate facts about the development rows; never values, test rows or scores.
 
-The model cannot add a plan, relax a constraint or affect scores and selection. An answer that
-names an unknown plan, repeats one or is malformed is discarded whole, and the search proceeds as
-with `prioritizer: none`, the default. The answer, with its reasons and confidence, is in the
-report's `planning.ranking`; confidence is recorded but not used. A resumed run follows the
-recorded ranking without asking again. The request counts towards `budget.llm_requests`.
+The solver then proposes up to `shortlist` plans as if those preferences were constraints, and the
+rest of `budget.plans` without them. A preference that contradicts the constraints or a more
+confident preference is ignored, and when too few plans follow them all the least confident is
+given up first. The shortlisted plans share the turns that would otherwise
+go to all; an `exploration` share of turns and of plans, which cannot be zero, does not depend on
+the model.
+
+The model can neither admit a plan nor exclude one, and does not affect scores or selection. An
+answer that names an unknown step or option, repeats a step or is malformed is discarded whole,
+and the search proceeds as with `prioritizer: none`, the default. The report's `planning.advice`
+holds the answer with its reasons and confidence, and `planning.shortlist` the plans. A resumed run keeps them without asking again. The request counts
+towards `budget.llm_requests`.
 
 ## Execution and budgets
 

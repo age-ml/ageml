@@ -31,7 +31,7 @@ from ageml.finalization import Finalizer
 from ageml.judgments import assess, resolve
 from ageml.llm import LLM, Broker, Completion, Journal, LLMFailure, LLMRequest
 from ageml.planning import PlanningReport, enumerate_plans, profile
-from ageml.prioritization import prioritize
+from ageml.prioritization import advise
 from ageml.registry import METRICS, require_metric
 from ageml.reports import FILE_REPEATS, RepeatReport, Request, RunReport, read_run
 from ageml.revisions import (
@@ -102,8 +102,8 @@ def plan(
 ) -> PlanningReport:
     """Enumerate admissible plans from facts about the development rows only.
 
-    With `llm` settings, natural-language conditions are judged first, and the plans are
-    ranked if `search.prioritizer` says so.
+    With `llm` settings, natural-language conditions are judged first, and with
+    `search.prioritizer` the plans that follow a model's preferences are proposed first.
     """
     preflight(specification, data)
     journal = Journal(specification.budget.llm_requests)
@@ -127,11 +127,12 @@ def _plan(
         return broker.ask(request, journal, cancel.is_set)
 
     judgments = assess(specification, facts, broker.llm, ask)
-    report = enumerate_plans(resolve(specification, judgments), facts)
-    ranking = None
-    if specification.search.prioritizer == "llm" and len(report.plans) > 1:
-        ranking = prioritize(specification, report, broker.llm, ask)
-    return report.model_copy(update={"judgments": judgments, "ranking": ranking})
+    advice = None
+    if specification.search.prioritizer == "llm":
+        advice = advise(specification, facts, broker.llm, ask)
+    preferences = advice.answer.preferences if advice and advice.answer else ()
+    report = enumerate_plans(resolve(specification, judgments), facts, preferences)
+    return report.model_copy(update={"judgments": judgments, "advice": advice})
 
 
 def run(
@@ -534,7 +535,7 @@ def _search(
         request.seeds.search,
         greater_is_better=METRICS[request.evaluation.metric].greater_is_better,
         recorded=request.explicit or recorded,
-        shortlist=planning.ranking.shortlist if planning and planning.ranking else (),
+        shortlist=planning.shortlist if planning else (),
     )
 
 
