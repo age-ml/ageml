@@ -171,6 +171,25 @@ def test_the_command_line_applies_every_level(
     assert shown["runs_dir"][0] == "elsewhere"
 
 
+def test_everything_defaults_to_one_folder(
+    project: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    for variable in ("HOME", "USERPROFILE"):  # the second is that of Windows
+        monkeypatch.setenv(variable, str(project))
+    monkeypatch.delenv("AGEML_HOME")
+    assert main(["run", "spec.yaml", "--data", "data.csv", "--search-only"]) == 0
+    (first,) = (project / ".ageml" / "runs").iterdir()
+    assert str(first) in capsys.readouterr().out
+
+    spec = load_specification(project / "spec.yaml")
+    report = api.run(api.read_csv(project / "data.csv", spec), spec, finalize=False)
+    assert report.directory.parent == first.parent
+    repeated = load_specification(project / "spec.yaml", {"seeds.repeats": 2})
+    data = api.read_csv(project / "data.csv", repeated)
+    assert api.repeat(data, repeated, finalize=False).directory.parent == first.parent
+    assert not (project / "~").exists()
+
+
 def test_mistakes_in_settings_are_visible(
     project: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

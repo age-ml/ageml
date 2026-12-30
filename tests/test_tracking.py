@@ -243,7 +243,6 @@ def test_runs_are_tracked_locally_by_default(
     project: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setenv("AGEML_TRACK", "yes")
-    monkeypatch.setenv("AGEML_HOME", str(project / "home"))
     command = ["run", "spec.yaml", "--data", "houses.csv", "--seeds-repeats", "2"]
     assert main(command) == 0
     assert "home/mlflow.db" in capsys.readouterr().out
@@ -257,7 +256,7 @@ def test_runs_are_tracked_locally_by_default(
     assert not (project / "mlruns").exists()
 
     # Sending it again finds the same runs, without naming the server or experiment.
-    (directory,) = (project / "runs").iterdir()
+    (directory,) = (project / "home" / "runs").iterdir()
     assert main(["track", str(directory)]) == 0
     assert len(client.search_runs([experiment.experiment_id])) == len(runs)
 
@@ -265,10 +264,9 @@ def test_runs_are_tracked_locally_by_default(
 def test_tracking_can_be_turned_off_or_named(
     project: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setenv("AGEML_HOME", str(project / "home"))
     command = ["run", "spec.yaml", "--data", "houses.csv"]
     assert main([*command, "--track", "no"]) == 0
-    assert not (project / "home").exists()
+    assert [f.name for f in (project / "home").iterdir()] == ["runs"]
 
     server = f"sqlite:///{project / 'server.db'}"
     monkeypatch.setenv("MLFLOW_TRACKING_URI", server)
@@ -276,7 +274,7 @@ def test_tracking_can_be_turned_off_or_named(
     (project / "spec.yaml").write_text(named, encoding="utf-8")
     assert main([*command, "--track", "yes"]) == 0
     assert MlflowClient(server).get_experiment_by_name("my study") is not None
-    assert not (project / "home").exists()
+    assert [f.name for f in (project / "home").iterdir()] == ["runs"]
 
     monkeypatch.setitem(sys.modules, "mlflow", None)
     assert main([*command, "--track", "yes"]) == 2

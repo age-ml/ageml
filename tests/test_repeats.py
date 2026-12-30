@@ -105,6 +105,6 @@ pipeline:
     assert main([*command, "--search-only"]) == 0
     output = capsys.readouterr().out
     assert "over 2 of 2 repeats" in output and "test accuracy" not in output
-    (directory,) = Path("runs").iterdir()
+    (directory,) = (tmp_path / "home" / "runs").iterdir()
     assert main(["resume", str(directory)]) == 0
     assert "test accuracy" in capsys.readouterr().out
