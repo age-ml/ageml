@@ -19,7 +19,7 @@ from ageml.domain import Binding, Choices, ColumnRoles, ParameterKey, PipelinePl
 from ageml.execution.worker import build, observe
 from ageml.factory import BuildContext
 from ageml.pipelines import assign_seeds, render, validate_plan, verify
-from ageml.planning import enumerate_plans, profile
+from ageml.planning.planner import enumerate_plans, profile
 from ageml.resources import DIR_EXAMPLES
 from ageml.specification import load_specification
 

@@ -21,7 +21,7 @@ from ageml.domain import (
     PlanNode,
 )
 from ageml.execution import Backend, LocalBackend
-from ageml.runs.reports import TrialReport
+from ageml.runs import TrialReport
 
 STRATEGY = ParameterKey(node_id="imputer", candidate_id="simple_imputer@1", name="strategy")
 MAX_ITER = ParameterKey(node_id="classifier", candidate_id="logistic_regression@1", name="max_iter")

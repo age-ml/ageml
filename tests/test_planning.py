@@ -17,7 +17,7 @@ from ageml.__main__ import main
 from ageml.api import plan as plan_specification
 from ageml.api import run
 from ageml.domain import DataProfile
-from ageml.planning import enumerate_plans, profile
+from ageml.planning.planner import enumerate_plans, profile
 from ageml.planning.rules import admissible
 from ageml.specification import Specification, SpecificationError, load_specification
 

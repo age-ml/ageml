@@ -1,4 +1,4 @@
-"""Contracts for the installed AGE-ML bootstrap."""
+"""Contracts for the installed distribution."""
 
 import importlib.metadata
 import importlib.resources
@@ -22,12 +22,8 @@ def test_distribution_identity() -> None:
 def test_packaged_resources() -> None:
     package_files = importlib.resources.files("ageml")
     assert package_files.joinpath("py.typed").is_file()
-    metadata_file = package_files.joinpath("resources", "bootstrap.json")
-    metadata = json.loads(metadata_file.read_text(encoding="utf-8"))
-    assert metadata["distribution"] == "age-ml"
-    assert metadata["stage"] == "S0"
-    assert metadata["schema_version"] == 1
-    assert resources.FILE_BOOTSTRAP.read_bytes() == metadata_file.read_bytes()
+    declared = [path for name, path in vars(resources).items() if name.startswith("FILE_")]
+    assert declared and all(path.read_bytes() for path in declared)
 
 
 def test_default_cli_prints_help(capsys: pytest.CaptureFixture[str]) -> None:
