@@ -26,12 +26,11 @@ def test_a_real_model_writes_a_pipeline_that_runs(
         "seed": 0,
     }
     rule = {
-        "id": "images",
-        "when": {"semantic": "the feature columns are the pixels of an image"},
-        "forbid": [{"step": "imputer"}],
+        "if": {"semantic": "the feature columns are the pixels of an image"},
+        "forbid": {"imputer": "any"},
     }
     spec = make_specification(
-        llm=llm, generation={"source": "llm"}, constraints=[{**rule, "soft": True}]
+        llm=llm, generation={"source": "llm"}, constraints={"images": {**rule, "soft": True}}
     )
     report = api.run(
         numeric_frame, spec, runs_dir=tmp_path, backend=ContainerBackend("localhost/ageml-worker")

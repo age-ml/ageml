@@ -95,9 +95,10 @@ version: 1
 task: classification
 columns: {target: target, numeric: [signal, noise]}
 evaluation: {metric: accuracy}
-pipeline:
-  - {id: imputer, candidates: [{use: simple_imputer@1}]}
-  - {id: model, candidates: [{use: logistic_regression@1}]}
+pipeline: [imputer, model]
+steps:
+  imputer: {candidates: {simple_imputer@1: }}
+  model: {candidates: {logistic_regression@1: }}
 """,
         encoding="utf-8",
     )

@@ -84,14 +84,11 @@ def test_bad_configuration_does_not_abort_later_trials(
 ) -> None:
     inverted_then_valid = {"feature_range": [[1, 0], [0, 1]]}
     spec = make_specification(
-        pipeline=[
-            {"id": "imputer", "candidates": [{"use": "simple_imputer@1"}]},
-            {
-                "id": "scaler",
-                "candidates": [{"use": "min_max_scaler@1", "parameters": inverted_then_valid}],
-            },
-            {"id": "model", "candidates": [{"use": "logistic_regression@1"}]},
-        ]
+        steps={
+            "imputer": {"candidates": {"simple_imputer@1": None}},
+            "scaler": {"candidates": {"min_max_scaler@1": inverted_then_valid}},
+            "model": {"candidates": {"logistic_regression@1": None}},
+        }
     )
     report = run(numeric_frame, spec, runs_dir=tmp_path)
     assert statuses(report) == ["failed", "complete"]

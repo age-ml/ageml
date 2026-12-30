@@ -19,12 +19,12 @@ FOREST, LINEAR = "random_forest_classifier@1", "logistic_regression@1"
 
 def make_ruled(when: dict[str, Any] | None = None, **sections: Any) -> Specification:
     condition = {"semantic": "the columns are pixel intensities", **(when or {})}
-    rule = {"id": "images", "when": condition, "forbid": [{"step": "model", "use": [FOREST]}]}
-    pipeline = [
-        {"id": "imputer", "candidates": [{"use": "simple_imputer@1"}]},
-        {"id": "model", "candidates": [{"use": LINEAR}, {"use": FOREST}]},
-    ]
-    settings = {"llm": LLM_SETTINGS, "constraints": [rule], "pipeline": pipeline, **sections}
+    rules = {"images": {"if": condition, "forbid": {"model": FOREST}}}
+    steps = {
+        "imputer": {"candidates": {"simple_imputer@1": None}},
+        "model": {"candidates": {LINEAR: None, FOREST: None}},
+    }
+    settings = {"llm": LLM_SETTINGS, "constraints": rules, "steps": steps, **sections}
     return make_specification(**settings)
 
 
@@ -110,8 +110,8 @@ def test_a_run_keeps_its_judgments_and_their_exchanges(
 
 def test_judgments_share_the_request_budget(numeric_frame: pd.DataFrame) -> None:
     spec = make_ruled(budget={"llm_requests": 1})
-    second = spec.constraints[0].model_copy(update={"id": "again"})
-    spec = spec.model_copy(update={"constraints": (*spec.constraints, second)})
+    rule = spec.constraints["images"]
+    spec = spec.model_copy(update={"constraints": {"images": rule, "one-more": rule}})
     broker = ScriptedBroker(lambda _: verdict("does-not-apply"))
     report = api.plan(numeric_frame, spec, broker=broker)
     assert [j.resolution for j in report.judgments] == ["does-not-apply", "unknown"]
@@ -120,8 +120,8 @@ def test_judgments_share_the_request_budget(numeric_frame: pd.DataFrame) -> None
 
 def test_soft_rules_can_be_judged_too(numeric_frame: pd.DataFrame) -> None:
     spec = make_ruled()
-    soft = spec.constraints[0].model_copy(update={"soft": True})
-    spec = spec.model_copy(update={"constraints": (soft,)})
+    soft = spec.constraints["images"].model_copy(update={"soft": True})
+    spec = spec.model_copy(update={"constraints": {"images": soft}})
     report = api.plan(numeric_frame, spec, broker=ScriptedBroker(lambda _: verdict("applies")))
     assert [p.outcomes[0].outcome for p in report.plans] == ["satisfied", "violated"]
     assert np.all([len(p.outcomes) == 1 for p in report.plans])

@@ -131,11 +131,10 @@ columns: {target: target, numeric: [signal, noise]}
 evaluation: {metric: accuracy, folds: 2}
 budget: {trials: 3, plans: 10}
 search: {strategy: random}
-pipeline:
-  - {id: imputer, candidates: [{use: simple_imputer@1}]}
-  - id: model
-    candidates:
-      - {use: logistic_regression@1, parameters: {alpha: {low: 0.1, high: 1.0}}}
+pipeline: [imputer, model]
+steps:
+  imputer: {candidates: {simple_imputer@1: }}
+  model: {candidates: {logistic_regression@1: {alpha: {low: 0.1, high: 1.0}}}}
 """,
         encoding="utf-8",
     )

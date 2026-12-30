@@ -38,10 +38,12 @@ def make_generating(**sections: Any) -> Specification:
 
 
 def two_plans(**sections: Any) -> Specification:
-    imputer = {"id": "imputer", "candidates": [{"use": "simple_imputer@1"}]}
     models = ("logistic_regression@1", "random_forest_classifier@1")
-    model = {"id": "model", "candidates": [{"use": use} for use in models]}
-    return make_generating(pipeline=[imputer, model], **sections)
+    steps = {
+        "imputer": {"candidates": {"simple_imputer@1": None}},
+        "model": {"candidates": dict.fromkeys(models)},
+    }
+    return make_generating(steps=steps, **sections)
 
 
 def constructions(plan: PipelinePlan) -> dict[str, str]:

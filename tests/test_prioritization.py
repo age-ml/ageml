@@ -35,11 +35,11 @@ def make_ranked(**sections: Any) -> Specification:
         "llm": LLM_SETTINGS,
         "search": {"strategy": "random", "prioritizer": "llm", "shortlist": 2},
         "budget": {"trials": 4, "plans": 6},
-        "pipeline": [
-            {"id": "imputer", "candidates": [{"use": "simple_imputer@1"}]},
-            {"id": "scaler", "candidates": [{"use": use} for use in SCALERS], "optional": True},
-            {"id": "model", "candidates": [{"use": use} for use in MODELS]},
-        ],
+        "steps": {
+            "imputer": {"candidates": {"simple_imputer@1": None}},
+            "scaler": {"candidates": dict.fromkeys(SCALERS), "optional": True},
+            "model": {"candidates": dict.fromkeys(MODELS)},
+        },
     }
     return make_specification(**{**settings, **sections})
 
@@ -185,32 +185,31 @@ def test_other_plans_follow_the_seeded_order(numeric_frame: pd.DataFrame) -> Non
 
 
 def test_hard_constraints_outrank_preferences(numeric_frame: pd.DataFrame) -> None:
-    rule = {"id": "no-forest", "forbid": [{"step": "model", "use": [FOREST]}]}
+    rule = {"forbid": {"model": FOREST}}
     broker = ScriptedBroker(lambda _: prefer(model=[FOREST], scaler=[SCALERS[1]]))
-    report = api.plan(numeric_frame, make_ranked(constraints=[rule]), broker=broker)
+    report = api.plan(numeric_frame, make_ranked(constraints={"r": rule}), broker=broker)
     assert FOREST not in {chosen(p)["model"] for p in report.plans}
     # The impossible preference is dropped, the other one still counts.
     assert [c["scaler"] for c in preferred(report)] == [SCALERS[1]] * 2
 
 
 def test_soft_rules_of_the_user_outrank_preferences(numeric_frame: pd.DataFrame) -> None:
-    rule = {"id": "scaled", "require": [{"step": "scaler"}], "soft": True}
+    rule = {"require": {"scaler": "any"}, "soft": True}
     broker = ScriptedBroker(lambda _: prefer(scaler=["none"], model=[TREE]))
-    report = api.plan(numeric_frame, make_ranked(constraints=[rule]), broker=broker)
+    report = api.plan(numeric_frame, make_ranked(constraints={"r": rule}), broker=broker)
     assert all(c["scaler"] and c["model"] == TREE for c in preferred(report))
 
 
 def test_the_most_confident_of_two_conflicting_preferences_wins(
     numeric_frame: pd.DataFrame,
 ) -> None:
-    when = {"steps": [{"step": "model", "use": [FOREST]}]}
-    rule = {"id": "unscaled-forest", "when": when, "forbid": [{"step": "scaler"}]}
+    rule = {"if": {"model": FOREST}, "forbid": {"scaler": "any"}}
     items = [
         *prefer(scaler=[*SCALERS], confidence=0.6)["preferences"],
         *prefer(model=[FOREST], confidence=0.9)["preferences"],
     ]
     broker = ScriptedBroker(lambda _: {"preferences": items})
-    spec = make_ranked(constraints=[rule], search={"prioritizer": "llm", "shortlist": 1})
+    spec = make_ranked(constraints={"r": rule}, search={"prioritizer": "llm", "shortlist": 1})
     (found,) = preferred(api.plan(numeric_frame, spec, broker=broker))
     assert (found["model"], found["scaler"]) == (FOREST, None)
 
@@ -291,7 +290,7 @@ def test_requests_hold_options_and_development_facts_only(numeric_frame: pd.Data
 
 def test_nothing_is_asked_when_there_is_no_choice(numeric_frame: pd.DataFrame) -> None:
     broker = ScriptedBroker(lambda _: prefer(model=[TREE]))
-    spec = make_ranked(pipeline=[{"id": "model", "candidates": [{"use": TREE}]}])
+    spec = make_ranked(steps={"model": {"candidates": {TREE: None}}})
     data = numeric_frame.fillna(0.0)
     report = api.plan(data, spec, broker=broker)
     assert not broker.requests and report.advice is None
@@ -299,16 +298,15 @@ def test_nothing_is_asked_when_there_is_no_choice(numeric_frame: pd.DataFrame) -
 
 def test_the_request_shares_the_budget(numeric_frame: pd.DataFrame) -> None:
     rule = {
-        "id": "images",
-        "when": {"semantic": "these are pixels"},
-        "forbid": [{"step": "scaler", "use": [SCALERS[0]]}],
+        "if": {"semantic": "these are pixels"},
+        "forbid": {"scaler": SCALERS[0]},
     }
     verdict = {"verdict": "does-not-apply", "confidence": 0.9, "evidence": "names"}
 
     def script(request: LLMRequest) -> Any:
         return verdict if request.purpose == "judgment" else prefer(model=[TREE])
 
-    spec = make_ranked(constraints=[rule], budget={"plans": 6, "llm_requests": 1})
+    spec = make_ranked(constraints={"r": rule}, budget={"plans": 6, "llm_requests": 1})
     report = api.plan(numeric_frame, spec, broker=ScriptedBroker(script))
     assert report.advice is not None and report.advice.failure is not None
     assert report.advice.failure.kind == "budget-exhausted"

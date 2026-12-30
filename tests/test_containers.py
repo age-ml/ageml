@@ -234,9 +234,10 @@ def test_the_command_line_runs_and_finalizes_in_containers(
         "version: 1\ntask: classification\n"
         "columns: {target: target, numeric: [signal, noise]}\n"
         "evaluation: {metric: accuracy}\n"
-        "pipeline:\n"
-        "  - {id: imputer, candidates: [{use: simple_imputer@1}]}\n"
-        "  - {id: model, candidates: [{use: logistic_regression@1}]}\n",
+        "pipeline: [imputer, model]\n"
+        "steps:\n"
+        "  imputer: {candidates: {simple_imputer@1: }}\n"
+        "  model: {candidates: {logistic_regression@1: }}\n",
         encoding="utf-8",
     )
     command = ["run", str(spec), "--data", str(data), "--runs-dir", str(runs), "--search-only"]

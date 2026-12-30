@@ -81,8 +81,9 @@ version: 1
 task: clustering
 columns: {{numeric: [a], ignored: [b, kind, truth]}}
 evaluation: {{metric: silhouette}}
-pipeline:
-  - {{id: model, candidates: [{{use: {use}}}]}}
+pipeline: [model]
+steps:
+  model: {{candidates: {{{use}: }}}}
 """
     report = api.run(blobs, load_specification(text), runs_dir=tmp_path)
     (item,) = report.configurations

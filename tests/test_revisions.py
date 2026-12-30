@@ -23,15 +23,15 @@ from ageml.pipelines import render
 from ageml.runs import Event
 from ageml.specification import Specification
 
-IMPUTER = {"id": "imputer", "candidates": [{"use": "simple_imputer@1"}]}
-LOGISTIC = {"use": "logistic_regression@1", "parameters": {"alpha": [0.1, 1.0, 100.0]}}
-MLP = {"use": "mlp_classifier@1", "parameters": {"alpha": [0.1, 10.0]}}
+IMPUTER = {"candidates": {"simple_imputer@1": None}}
+LOGISTIC = {"logistic_regression@1": {"alpha": [0.1, 1.0, 100.0]}}
+MLP = {"mlp_classifier@1": {"alpha": [0.1, 10.0]}}
 Container = partial(ScoringBackend, image="pretend")
 
 
 def two_plans(**sections: Any) -> Specification:
-    pipeline = [IMPUTER, {"id": "model", "candidates": [LOGISTIC, MLP]}]
-    return make_specification(pipeline=pipeline, **sections)
+    steps = {"imputer": IMPUTER, "model": {"candidates": {**LOGISTIC, **MLP}}}
+    return make_specification(steps=steps, **sections)
 
 
 def plan_of(report: RunReport, candidate: str) -> PipelinePlan:
@@ -182,16 +182,14 @@ def test_a_revised_domain_keeps_reviewed_source(
 def test_revised_plans_obey_the_registry_and_the_rules(
     content: dict[str, str], message: str, numeric_frame: pd.DataFrame, tmp_path: Path
 ) -> None:
-    scalers = [{"use": "standard_scaler@1"}, {"use": "min_max_scaler@1"}]
+    scalers = {"standard_scaler@1": None, "min_max_scaler@1": None}
     spec = make_specification(
-        pipeline=[
-            IMPUTER,
-            {"id": "scaler", "optional": True, "candidates": scalers},
-            {"id": "model", "candidates": [LOGISTIC]},
-        ],
-        constraints=[
-            {"id": "no-min-max", "forbid": [{"step": "scaler", "use": ["min_max_scaler@1"]}]}
-        ],
+        steps={
+            "imputer": IMPUTER,
+            "scaler": {"optional": True, "candidates": scalers},
+            "model": {"candidates": LOGISTIC},
+        },
+        constraints={"no-min-max": {"forbid": {"scaler": "min_max_scaler@1"}}},
     )
     first = api.run(numeric_frame, spec, runs_dir=tmp_path / "runs", backend=Container())
     bare = next(c.plan for c in first.configurations if len(c.plan.nodes) == 2)

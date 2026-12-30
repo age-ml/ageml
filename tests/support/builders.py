@@ -20,18 +20,19 @@ def make_specification(
     **sections: Any,
 ) -> Specification:
     """A one-plan classification specification over `numeric_frame`."""
-    content = {
+    content: dict[str, Any] = {
         "version": 1,
         "task": "classification",
         "columns": {"target": "target", "numeric": ["signal", "noise"]},
         "evaluation": {"metric": "accuracy"},
         "seeds": {"estimator": seeds or [0]},
-        "pipeline": [
-            {"id": "imputer", "candidates": [{"use": "simple_imputer@1"}]},
-            {"id": "model", "candidates": [{"use": use, "parameters": grid or {}}]},
-        ],
+        "steps": {
+            "imputer": {"candidates": {"simple_imputer@1": {}}},
+            "model": {"candidates": {use: grid or {}}},
+        },
         **sections,
     }
+    content.setdefault("pipeline", list(content["steps"]))  # by default, one step after another
     stream = io.StringIO()
     YAML(typ="safe", pure=True).dump(content, stream)
     return load_specification(stream.getvalue())
@@ -48,9 +49,6 @@ def make_frame() -> pd.DataFrame:
 
 def example_plan() -> PipelinePlan:
     spec = load_specification(DIR_EXAMPLES / "mixed-classification.yaml")
-    steps = [
-        step
-        for stage in spec.pipeline
-        for step in ([s for r in stage.routes for s in r.steps] or [stage])
-    ]
-    return build_plan(spec, {step.id: step.candidates[0].use for step in steps})
+    return build_plan(
+        spec, {name: next(iter(step.candidates)) for name, step in spec.steps.items()}
+    )

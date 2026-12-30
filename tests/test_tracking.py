@@ -184,7 +184,7 @@ def test_pipelines_can_be_read_and_compared(
     tmp_path: Path, client: MlflowClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     text = (DIR_EXAMPLES / "mixed-classification.yaml").read_text(encoding="utf-8")
-    text = text.replace("- id: scaler\n", "- id: scaler\n            optional: true\n")
+    text = text.replace("  scaling:\n", "  scaling:\n    optional: true\n")
     text = text.replace("alpha: [1.0]", "alpha: [0.1, 1.0, 10.0]")
     spec = load_specification(text, {"budget.trials": 6, "search.strategy": "random"})
     count = 60
@@ -199,7 +199,7 @@ def test_pipelines_can_be_read_and_compared(
     report = api.run(data, spec, runs_dir=tmp_path / "runs")
     log_run(report, uri=client.tracking_uri, experiment="trials")
     parent, children = tracked(client)
-    steps = {slot.step_id for slot in slots(spec) if slot.options != ("column_transformer@1",)}
+    steps = {slot.step_id for slot in slots(spec)}
     by_name = {c.data.tags["ageml.configuration"]: c for c in children}
     for position, item in enumerate(report.configurations, start=1):
         child = by_name[item.configuration.fingerprint]
@@ -208,7 +208,7 @@ def test_pipelines_can_be_read_and_compared(
         model = item.plan.nodes[-1].candidate_id.partition("@")[0]
         assert child.info.run_name.startswith(f"{position:02} {model}")
         assert model in child.data.tags["mlflow.note.content"]
-    assert {c.data.params["scaler"] for c in children} == {"none", "min_max_scaler@1"}
+    assert {c.data.params["scaling"] for c in children} == {"none", "min_max_scaler@1"}
     assert report.best is not None
     winners = [c for c in children if c.data.tags["ageml.winner"] == "yes"]
     assert [c.data.tags["ageml.configuration"] for c in winners] == [
@@ -230,9 +230,10 @@ version: 1
 task: classification
 columns: {target: target, numeric: [signal, noise]}
 evaluation: {metric: accuracy}
-pipeline:
-  - {id: imputer, candidates: [{use: simple_imputer@1}]}
-  - {id: model, candidates: [{use: logistic_regression@1}]}
+pipeline: [imputer, model]
+steps:
+  imputer: {candidates: {simple_imputer@1: }}
+  model: {candidates: {logistic_regression@1: }}
 """,
         encoding="utf-8",
     )

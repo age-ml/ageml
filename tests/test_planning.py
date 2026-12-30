@@ -37,24 +37,21 @@ PROFILE = DataProfile(
 Selection = dict[str, str | None]
 
 
-def document(constraints: list[Any] | None = None, **budget: Any) -> dict[str, Any]:
-    """Three stages A -> optional B -> C, with two candidates each."""
-
-    def candidates(uses: tuple[str, ...]) -> list[dict[str, str]]:
-        return [{"use": use} for use in uses]
-
+def document(constraints: dict[str, Any] | None = None, **budget: Any) -> dict[str, Any]:
+    """Three steps A -> optional B -> C, with two candidates each."""
     return {
         "version": 1,
         "task": "classification",
         "columns": {"target": "outcome", "numeric": ["a", "b"]},
         "evaluation": {"metric": "accuracy"},
         "budget": {"plans": 50, **budget},
-        "pipeline": [
-            {"id": "imputer", "candidates": candidates(IMPUTERS)},
-            {"id": "scaler", "optional": True, "candidates": candidates(SCALERS)},
-            {"id": "model", "candidates": candidates(MODELS)},
-        ],
-        "constraints": constraints or [],
+        "pipeline": ["imputer", "scaler", "model"],
+        "steps": {
+            "imputer": {"candidates": dict.fromkeys(IMPUTERS)},
+            "scaler": {"optional": True, "candidates": dict.fromkeys(SCALERS)},
+            "model": {"candidates": dict.fromkeys(MODELS)},
+        },
+        "constraints": constraints or {},
     }
 
 
@@ -73,28 +70,31 @@ def selections(spec: Specification, facts: DataProfile = PROFILE) -> list[Select
 def reference(content: dict[str, Any], facts: DataProfile) -> Iterator[Selection]:
     """A deliberately naive interpreter of the documented semantics; shares no product code."""
 
-    def holds(atom: dict[str, Any], selection: Selection) -> bool:
-        chosen = selection[atom["step"]]
-        return chosen is not None and ("use" not in atom or chosen in atom["use"])
+    def holds(selected: dict[str, Any], selection: Selection) -> list[bool]:
+        return [
+            selection[step] is not None and (wanted == "any" or selection[step] in wanted)
+            for step, wanted in selected.items()
+        ]
 
+    steps = content["steps"]
     options = [
-        [c["use"] for c in stage["candidates"]] + ([None] if stage.get("optional") else [])
-        for stage in content["pipeline"]
+        [*steps[name]["candidates"], *([None] if steps[name].get("optional") else [])]
+        for name in content["pipeline"]
     ]
     for combination in itertools.product(*options):
-        selection = dict(zip([s["id"] for s in content["pipeline"]], combination, strict=True))
+        selection = dict(zip(content["pipeline"], combination, strict=True))
         valid = True
-        for rule in content["constraints"]:
-            when = rule.get("when", {})
+        for rule in content["constraints"].values():
+            when = dict(rule.get("if", {}))
             if rule.get("soft"):
                 continue
-            applies = all(holds(atom, selection) for atom in when.get("steps", []))
-            for name, bounds in when.get("data", {}).items():
+            applies = True
+            for name, bounds in when.pop("data", {}).items():
                 value = getattr(facts, name)
                 applies &= bounds.get("min", value) <= value <= bounds.get("max", value)
-            if applies:
-                valid &= all(holds(atom, selection) for atom in rule.get("require", []))
-                valid &= not any(holds(atom, selection) for atom in rule.get("forbid", []))
+            if applies and all(holds(when, selection)):
+                valid &= all(holds(rule.get("require", {}), selection))
+                valid &= not any(holds(rule.get("forbid", {}), selection))
         if valid:
             yield selection
 
@@ -109,59 +109,51 @@ def test_unconstrained_space_is_enumerated_once() -> None:
 
 
 def test_requiring_one_candidate_rejects_its_sibling() -> None:
-    rule = {"id": "r", "require": [{"step": "scaler", "use": [SCALERS[0]]}]}
-    found = selections(specification(document([rule])))
+    rule = {"require": {"scaler": SCALERS[0]}}
+    found = selections(specification(document({"r": rule})))
     assert {s["scaler"] for s in found} == {SCALERS[0]}
 
 
 def test_forbidding_one_candidate_keeps_its_sibling() -> None:
-    rule = {"id": "r", "forbid": [{"step": "scaler", "use": [SCALERS[0]]}]}
-    found = selections(specification(document([rule])))
+    rule = {"forbid": {"scaler": SCALERS[0]}}
+    found = selections(specification(document({"r": rule})))
     assert {s["scaler"] for s in found} == {SCALERS[1], None}
 
 
 def test_omitting_an_optional_step_preserves_order_and_one_estimator() -> None:
-    rule = {"id": "r", "forbid": [{"step": "scaler"}]}
-    report = enumerate_plans(specification(document([rule])), PROFILE)
+    rule = {"forbid": {"scaler": "any"}}
+    report = enumerate_plans(specification(document({"r": rule})), PROFILE)
     assert [[n.node_id for n in p.plan.nodes] for p in report.plans] == [["imputer", "model"]] * 4
 
 
 def test_conditions_combine_steps_and_data() -> None:
     rule = {
-        "id": "mlp-on-small-data-needs-scaling",
-        "when": {
-            "steps": [{"step": "model", "use": [MODELS[1]]}],
-            "data": {"rows": {"max": 1000}},
-        },
-        "require": [{"step": "scaler"}],
+        "if": {"model": MODELS[1], "data": {"rows": {"max": 1000}}},
+        "require": {"scaler": "any"},
     }
-    spec = specification(document([rule]))
+    spec = specification(document({"r": rule}))
     found = selections(spec)
     assert len(found) == 10
     assert not any(s["model"] == MODELS[1] and s["scaler"] is None for s in found)
     assert len(selections(spec, PROFILE.model_copy(update={"rows": 5000}))) == 12
 
 
-atoms = st.one_of(
-    st.fixed_dictionaries({"step": st.sampled_from(["imputer", "scaler", "model"])}),
-    *(
-        st.fixed_dictionaries(
-            {
-                "step": st.just(step),
-                "use": st.lists(st.sampled_from(uses), min_size=1, unique=True),
-            }
-        )
-        for step, uses in (("imputer", IMPUTERS), ("scaler", SCALERS), ("model", MODELS))
-    ),
+USES = {"imputer": IMPUTERS, "scaler": SCALERS, "model": MODELS}
+selected = st.fixed_dictionaries(
+    {},
+    optional={
+        name: st.one_of(st.just("any"), st.lists(st.sampled_from(uses), min_size=1, unique=True))
+        for name, uses in USES.items()
+    },
 )
+conditions = st.tuples(
+    selected, st.sampled_from([{}, {"rows": {"min": 100}}, {"rows": {"min": 101}}])
+).map(lambda parts: {**parts[0], "data": parts[1]})
 rules = st.fixed_dictionaries(
     {
-        "require": st.lists(atoms, max_size=2),
-        "forbid": st.lists(atoms, min_size=1, max_size=2),
-        "when": st.fixed_dictionaries(
-            {"steps": st.lists(atoms, max_size=2)},
-            optional={"data": st.sampled_from([{"rows": {"min": 100}}, {"rows": {"min": 101}}])},
-        ),
+        "if": conditions,
+        "require": selected,
+        "forbid": selected.filter(bool),
         "soft": st.booleans(),
     }
 )
@@ -170,7 +162,7 @@ rules = st.fixed_dictionaries(
 @settings(deadline=None, max_examples=60)
 @given(st.lists(rules, max_size=4))
 def test_solver_validator_and_reference_agree(generated: list[dict[str, Any]]) -> None:
-    content = document([{"id": f"r{i}", **rule} for i, rule in enumerate(generated)])
+    content = document({f"r{i}": rule for i, rule in enumerate(generated)})
     spec = specification(content)
     expected = as_set(reference(content, PROFILE))
     assert as_set(selections(spec)) == expected
@@ -178,15 +170,10 @@ def test_solver_validator_and_reference_agree(generated: list[dict[str, Any]]) -
     assert as_set(s for s in everything if admissible(spec, s, PROFILE)) == expected
 
 
-def optional_imputers(content: dict[str, Any], *positions: int) -> dict[str, Any]:
-    for position in positions:
-        content["pipeline"][position]["optional"] = True
-    return content
-
-
 def test_missing_values_need_an_imputer_only_before_a_model_that_rejects_them() -> None:
-    content, tree = optional_imputers(document(), 0), "decision_tree_classifier@1"
-    content["pipeline"][2]["candidates"] = [{"use": MODELS[0]}, {"use": tree}]
+    content, tree = document(), "decision_tree_classifier@1"
+    content["steps"]["imputer"]["optional"] = True
+    content["steps"]["model"]["candidates"] = {MODELS[0]: None, tree: None}
     spec = specification(content)
     found = selections(spec)
     assert {s["model"] for s in found if s["imputer"] is None} == {tree}
@@ -196,50 +183,54 @@ def test_missing_values_need_an_imputer_only_before_a_model_that_rejects_them() 
 
 
 def test_either_of_two_imputers_is_enough() -> None:
-    content = optional_imputers(document(), 0)
-    second = {"id": "again", "optional": True, "candidates": [{"use": IMPUTERS[0]}]}
-    content["pipeline"].insert(1, second)
+    content = document()
+    content["steps"]["imputer"]["optional"] = True
+    content["steps"]["again"] = {"optional": True, "candidates": {IMPUTERS[0]: None}}
+    content["pipeline"].insert(1, "again")
     found = selections(specification(content))
     assert not any(s["imputer"] is None and s["again"] is None for s in found)
     assert len(found) == (3 * 2 - 1) * 3 * 2
 
 
-def test_an_imputer_after_the_rejecting_step_or_on_another_route_does_not_help() -> None:
-    encoded = [
-        {"id": "fill", "candidates": [{"use": "categorical_imputer@1"}]},
-        {"id": "encode", "candidates": [{"use": "one_hot_encoder@1"}]},
-    ]
-    routes = [
-        {
-            "id": "n",
-            "columns": "numeric",
-            "steps": [
-                {"id": "imputer", "optional": True, "candidates": [{"use": IMPUTERS[0]}]},
-            ],
-        },
-        {"id": "c", "columns": "categorical", "steps": encoded},
-    ]
+def test_one_of_several_alternatives_can_impute() -> None:
+    content = document()
+    content["steps"]["again"] = {"candidates": {"min_max_scaler@1": None}}
+    content["pipeline"] = [{"choice": ["imputer", "again"]}, "scaler", "model"]
+    found = selections(specification(content))
+    assert len(found) == 2 * 3 * 2 and all(s["again"] is None for s in found)
+
+
+def test_an_imputer_after_the_rejecting_step_or_beside_it_does_not_help() -> None:
     content = document()
     content["columns"]["categorical"] = ["colour"]
-    content["pipeline"] = [{"id": "routing", "routes": routes}, content["pipeline"][2]]
+    content["steps"] = {
+        "imputer": {"optional": True, "candidates": {IMPUTERS[0]: None}},
+        "fill": {"candidates": {"categorical_imputer@1": None}},
+        "encode": {"candidates": {"one_hot_encoder@1": None}},
+        "model": content["steps"]["model"],
+    }
+    content["pipeline"] = [
+        {"parallel": {"numeric": "imputer", "categorical": ["fill", "encode"]}},
+        "model",
+    ]
     found = selections(specification(content))
     assert len(found) == 2 and all(s["imputer"] == IMPUTERS[0] for s in found)
 
 
 def test_impossible_imputation_is_named() -> None:
     content = document()
-    del content["pipeline"][0]
+    del content["pipeline"][0], content["steps"]["imputer"]
     report = enumerate_plans(specification(content), PROFILE)
     assert report.status == "unsatisfiable"
     assert report.conflicting_rules == ("missing-values-need-imputation",)
 
 
 def test_contradiction_names_the_rules_involved() -> None:
-    contradiction = [
-        {"id": "needs-scaler", "require": [{"step": "scaler"}]},
-        {"id": "no-scaler", "forbid": [{"step": "scaler"}]},
-        {"id": "irrelevant", "forbid": [{"step": "model", "use": [MODELS[0]]}]},
-    ]
+    contradiction = {
+        "needs-scaler": {"require": {"scaler": "any"}},
+        "no-scaler": {"forbid": {"scaler": "any"}},
+        "irrelevant": {"forbid": {"model": MODELS[0]}},
+    }
     report = enumerate_plans(specification(document(contradiction)), PROFILE)
     assert report.status == "unsatisfiable"
     assert set(report.conflicting_rules) == {"needs-scaler", "no-scaler"}
@@ -283,11 +274,10 @@ def test_planning_seed_reproduces_and_varies_the_sample() -> None:
 
 def test_soft_preferences_order_but_never_exclude() -> None:
     rule = {
-        "id": "prefer-minmax",
         "soft": True,
-        "require": [{"step": "scaler", "use": SCALERS[1:]}],
+        "require": {"scaler": SCALERS[1]},
     }
-    report = enumerate_plans(specification(document([rule])), PROFILE)
+    report = enumerate_plans(specification(document({"r": rule})), PROFILE)
     assert len(report.plans) == 12
     outcomes = [planned.outcomes[0].outcome for planned in report.plans]
     assert outcomes == ["satisfied"] * 4 + ["violated"] * 8
@@ -295,14 +285,13 @@ def test_soft_preferences_order_but_never_exclude() -> None:
 
 def test_unresolved_semantic_condition_is_unknown_and_never_a_pass() -> None:
     rule = {
-        "id": "images",
-        "when": {"semantic": "the columns are pixel intensities"},
-        "forbid": [{"step": "scaler", "use": [SCALERS[0]]}],
+        "if": {"semantic": "the columns are pixel intensities"},
+        "forbid": {"scaler": SCALERS[0]},
     }
-    spec = specification(document([rule]))
+    spec = specification(document({"r": rule}))
     report = enumerate_plans(spec, PROFILE)
     assert all(SCALERS[0] not in {c.candidate_id for c in p.selection} for p in report.plans)
-    assert report.unresolved_rules == ("images",)
+    assert report.unresolved_rules == ("r",)
     assert not admissible(
         spec, {"imputer": IMPUTERS[0], "scaler": SCALERS[0], "model": MODELS[0]}, PROFILE
     )
@@ -311,21 +300,17 @@ def test_unresolved_semantic_condition_is_unknown_and_never_a_pass() -> None:
 @pytest.mark.parametrize(
     ("rule", "path", "message"),
     [
-        ({"id": "r", "require": [{"step": "nope"}]}, "constraints.0.require.0.step", "unknown"),
+        ({"require": {"nope": "any"}}, "constraints.r.require.nope", "unknown"),
+        ({"forbid": {"scaler": "ridge@1"}}, "constraints.r.forbid.scaler", "not a candidate"),
+        ({}, "constraints.r", "require or forbid"),
         (
-            {"id": "r", "forbid": [{"step": "scaler", "use": ["ridge@1"]}]},
-            "constraints.0.forbid.0.use.0",
-            "not a candidate",
-        ),
-        ({"id": "r"}, "constraints.0", "require or forbid"),
-        (
-            {"id": "r", "when": {"data": {"rows": {}}}, "forbid": [{"step": "scaler"}]},
-            "constraints.0.when.data.rows",
+            {"if": {"data": {"rows": {}}}, "forbid": {"scaler": "any"}},
+            "constraints.r.if.data.rows",
             "min or max",
         ),
         (
-            {"id": "r", "when": {"data": {"cols": {"min": 1}}}, "forbid": [{"step": "scaler"}]},
-            "constraints.0.when.data.cols",
+            {"if": {"data": {"cols": {"min": 1}}}, "forbid": {"scaler": "any"}},
+            "constraints.r.if.data.cols",
             "permitted",
         ),
     ],
@@ -334,16 +319,10 @@ def test_defective_rules_reject(
     rule: dict[str, Any], path: str, message: str, tmp_path: Path
 ) -> None:
     with pytest.raises(SpecificationError) as error:
-        specification(document([rule]))
+        specification(document({"r": rule}))
     (issue,) = error.value.issues
     assert issue.path == path
     assert message in issue.message
-
-
-def test_duplicate_rule_ids_reject() -> None:
-    rule = {"id": "r", "forbid": [{"step": "scaler"}]}
-    with pytest.raises(SpecificationError, match=r"constraints\.1\.id: duplicate"):
-        specification(document([rule, rule]))
 
 
 def frame() -> pd.DataFrame:
@@ -385,8 +364,8 @@ def test_cli_lists_admissible_plans(tmp_path: Path, capsys: pytest.CaptureFixtur
 
 
 def test_run_executes_a_planned_pipeline(tmp_path: Path) -> None:
-    rule = {"id": "logistic", "require": [{"step": "model", "use": [MODELS[0]]}]}
-    result = run(frame(), specification(document([rule])), runs_dir=tmp_path / "runs")
+    rule = {"require": {"model": MODELS[0]}}
+    result = run(frame(), specification(document({"r": rule})), runs_dir=tmp_path / "runs")
     assert result.planning is not None and result.best is not None
     planned = [item.plan.fingerprint for item in result.planning.plans]
     assert [c.configuration.plan for c in result.configurations] == planned

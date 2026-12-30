@@ -31,9 +31,9 @@ def test_equivalent_formatting_and_local_names_pass() -> None:
     assert set(outcomes(edited + "    return pipeline\n").values()) == {"pass"}
 
 
-MODEL = "LogisticRegression(**context.arguments('estimator'))"
-IMPUTER = "('numeric_imputer', SimpleImputer(**context.arguments('numeric_imputer'))),"
-SCALER = "('scaler', MinMaxScaler(**context.arguments('scaler'))),"
+MODEL = "LogisticRegression(**context.arguments('classification'))"
+IMPUTER = "('numeric-imputation', SimpleImputer(**context.arguments('numeric-imputation'))),"
+SCALER = "('scaling', MinMaxScaler(**context.arguments('scaling'))),"
 
 
 @pytest.mark.parametrize(
@@ -48,12 +48,12 @@ SCALER = "('scaler', MinMaxScaler(**context.arguments('scaler'))),"
         ("def build_pipeline(", "print('hi')\n\n\ndef build_pipeline(", "structure", "unknown"),
         (f"{IMPUTER}", f"{SCALER}", "structure", "fail"),
         (SCALER, "", "structure", "fail"),
-        (SCALER, SCALER + SCALER.replace("'scaler', ", "'extra', "), "structure", "fail"),
-        ("'scaler', MinMaxScaler", "'renamed', MinMaxScaler", "structure", "fail"),
+        (SCALER, SCALER + SCALER.replace("'scaling', ", "'extra', "), "structure", "fail"),
+        ("'scaling', MinMaxScaler", "'renamed', MinMaxScaler", "structure", "fail"),
         ("context.columns('numeric')", "context.columns('categorical')", "structure", "fail"),
         ("context.columns('numeric')", "['x']", "structure", "unknown"),
         (MODEL, "LogisticRegression(alpha=1.0, max_iter=500)", "bindings", "fail"),
-        (MODEL, MODEL.replace("'estimator'", "'scaler'"), "bindings", "fail"),
+        (MODEL, MODEL.replace("'classification'", "'scaling'"), "bindings", "fail"),
         (MODEL, MODEL.replace("(**", "(tol=0.5, **"), "bindings", "fail"),
         ("handle_unknown='ignore'", "handle_unknown='error'", "bindings", "fail"),
         ("sparse_output=False, ", "", "bindings", "fail"),

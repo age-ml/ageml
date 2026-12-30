@@ -72,7 +72,7 @@ def test_mixed_examples_run(task: str, tmp_path: Path) -> None:
     assert result.best is not None and result.best.score is not None
     assert np.isfinite(result.best.score)
     node_ids = {binding.key.node_id for binding in result.best.configuration.bindings}
-    assert {"numeric_imputer", "categorical_imputer"} <= node_ids
+    assert {"numeric-imputation", "categorical-imputation"} <= node_ids
 
 
 @pytest.mark.parametrize(

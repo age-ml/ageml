@@ -85,7 +85,7 @@ VALUES: dict[str, Values] = {
     "pca@1": {"n_components": ([None, 1, 0.95], [0, 1.5]), "whiten": ([True, False], [0])},
     "smote@1": {"k_neighbors": ([1, 5], [0])},
     "near_miss@1": {"version": ([1, 2], [0, 3]), "n_neighbors": ([1, 3], [0])},
-    "gaussian_naive_bayes@1": {"var_smoothing": ([1e-9, 0.1], [-1.0])},
+    "gaussian_nb@1": {"var_smoothing": ([1e-9, 0.1], [-1.0])},
     "ada_boost_classifier@1": {"n_estimators": ([5], [0]), "learning_rate": ([0.1], [0.0])},
     "linear_regression@1": {},
     "lasso@1": {"alpha": ([0.01, 1.0], [0.0]), "max_iter": ([1000], [0])},
@@ -272,16 +272,16 @@ def table(task: str) -> pd.DataFrame:
 @pytest.mark.parametrize("task", ["classification", "regression"])
 def test_default_profile_offers_the_catalog_and_runs(task: str, tmp_path: Path) -> None:
     spec = load_specification(DIR_EXAMPLES / f"default-{task}.yaml")
-    offered = {candidate.use for candidate in spec.pipeline[-1].candidates}
+    offered = set(spec.steps[task].candidates)
     left_out = {
-        "gaussian_naive_bayes@1",
+        "gaussian_nb@1",
         "ada_boost_classifier@1",
         "linear_regression@1",
         "lasso@1",
     }
     models = {name for name in MODELS if COMPONENTS[name].estimates == task}
     assert offered == models - left_out
-    offered |= {c.use for r in spec.pipeline[0].routes for s in r.steps for c in s.candidates}
+    offered |= {use for step in spec.steps.values() for use in step.candidates}
     # Selection, reduction, discretization and resampling are for specifications that want them.
     assert offered >= {
         n for n in TRANSFORMERS if n.endswith(("imputer@1", "encoder@1", "scaler@1"))
@@ -310,17 +310,17 @@ def test_default_profile_scales_and_one_hot_encodes_where_it_matters(task: str) 
     seen = set()
     for planned in report.plans:
         chosen = {c.step_id: c.candidate_id for c in planned.selection}
-        model = str(chosen["model"])
+        model = str(chosen[task])
         seen.add(model)
         if not any(tree in model for tree in ("tree", "forest", "boosting")):
-            assert chosen["scaler"] is not None
-            assert chosen["encoder"] == "one_hot_encoder@1"
-    assert seen == {c.use for c in spec.pipeline[-1].candidates}
+            assert chosen["scaling"] is not None
+            assert chosen["encoding"] == "one_hot_encoder@1"
+    assert seen == set(spec.steps[task].candidates)
 
 
 def test_an_undeclared_parameter_gets_a_default_that_works(tmp_path: Path) -> None:
     text = (DIR_EXAMPLES / "mixed-classification.yaml").read_text(encoding="utf-8")
-    declared = "                parameters:\n                  strategy: [most_frequent]\n"
+    declared = "strategy: [most_frequent]"
     assert text.count(declared) == 1
     columns = {"target": "y", "number_1": "x", "category_1": "colour", "number_2": "row"}
     data = table("classification").rename(columns=columns)
@@ -329,13 +329,13 @@ def test_an_undeclared_parameter_gets_a_default_that_works(tmp_path: Path) -> No
     (configuration,) = report.configurations
     assert configuration.status == "complete"
     chosen = {b.key.node_id: b.value for b in configuration.configuration.bindings}
-    assert chosen["categorical_imputer"] == "most_frequent"
+    assert chosen["categorical-imputation"] == "most_frequent"
     constant = load_specification(text.replace("[most_frequent]", "[constant]"))
     (planned,) = enumerate_plans(constant, profile(constant, data)).plans
     domains = {d.key.node_id: d.domain for d in planned.plan.domains}
-    assert domains["categorical_imputer"] == Choices(values=("constant",))
+    assert domains["categorical-imputation"] == Choices(values=("constant",))
     lacking = configuration.plan.model_copy(update={"domains": ()})
-    with pytest.raises(ValueError, match=r"categorical_imputer.*strategy.*needs a domain"):
+    with pytest.raises(ValueError, match=r"categorical-imputation.*strategy.*needs a domain"):
         validate_plan(lacking)
 
 
@@ -345,22 +345,18 @@ task: classification
 columns: {target: target, numeric: [number_1, number_2], categorical: [category_1]}
 evaluation: {metric: balanced_accuracy, folds: 2}
 pipeline:
-  - id: preprocessing
-    routes:
-      - id: numeric
-        columns: numeric
-        steps:
-          - {id: imputer, candidates: [{use: simple_imputer@1}]}
-          - {id: scaler, candidates: [{use: power_transformer@1}]}
-      - id: categorical
-        columns: categorical
-        steps:
-          - {id: filler, candidates: [{use: categorical_imputer@1}]}
-          - {id: encoder, candidates: [{use: one_hot_encoder@1}]}
-  - id: features
-    candidates: [{use: select_k_best_classification@1, parameters: {k: [3]}}, {use: pca@1}]
-  - {id: rebalancing, optional: true, candidates: [{use: smote@1}, {use: near_miss@1}]}
-  - {id: model, candidates: [{use: gaussian_naive_bayes@1}]}
+  - parallel: {numeric: [imputer, scaler], categorical: [filler, encoder]}
+  - features
+  - rebalancing
+  - model
+steps:
+  imputer: {candidates: {simple_imputer@1: }}
+  scaler: {candidates: {power_transformer@1: }}
+  filler: {candidates: {categorical_imputer@1: }}
+  encoder: {candidates: {one_hot_encoder@1: }}
+  features: {candidates: {select_k_best_classification@1: {k: [3]}, pca@1: }}
+  rebalancing: {optional: true, candidates: {smote@1: , near_miss@1: }}
+  model: {candidates: {gaussian_nb@1: }}
 """
 
 
@@ -381,14 +377,13 @@ def test_features_are_selected_and_classes_rebalanced_after_routing(tmp_path: Pa
 @pytest.mark.parametrize(
     ("old", "new", "message"),
     [
-        ("select_k_best_classification@1", "select_k_best_regression@1", "is for regression"),
-        ("power_transformer@1", "smote@1", "outside routes"),
-        ("gaussian_naive_bayes@1", "smote@1", "needs a classification estimator"),
+        ("power_transformer@1", "smote@1", "outside parallel parts"),
+        ("gaussian_nb@1", "smote@1", "needs a model"),
     ],
 )
 def test_misplaced_components_are_refused(old: str, new: str, message: str) -> None:
     with pytest.raises(ValueError, match=message):
-        load_specification(SELECTING.replace(old, new).replace(", parameters: {k: [3]}", ""))
+        load_specification(SELECTING.replace(old, new))
 
 
 def test_resampling_without_its_library_is_refused_before_a_run(
