@@ -11,7 +11,7 @@ from ageml.api import run
 from ageml.domain import Outcome
 from ageml.execution import LocalBackend
 from ageml.runs import Event
-from ageml.specification import load_specification
+from ageml.specification import BoundSpecification
 
 
 class CrashBeforeCommit(LocalBackend):
@@ -35,7 +35,7 @@ if __name__ == "__main__":
     before = moment == "before"
     run(
         pd.read_csv(data),
-        load_specification(Path(spec)),
+        BoundSpecification.model_validate_json(Path(spec).read_text(encoding="utf-8")),
         runs_dir=Path(runs),
         backend=CrashBeforeCommit() if before else None,
         finalize=False,

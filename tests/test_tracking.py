@@ -7,7 +7,7 @@ from typing import Any
 
 import pandas as pd
 import pytest
-from builders import make_specification
+from builders import load_bound, make_specification
 from mlflow import MlflowClient
 from scoring import ScoringBackend
 
@@ -18,10 +18,11 @@ from ageml.domain import Failure
 from ageml.planning import slots
 from ageml.resources import DIR_EXAMPLES
 from ageml.runs import Event
-from ageml.specification import load_specification
 from ageml.tracking import MlflowObserver, log_run
 
 GRID = {"alpha": [0.1, 1.0, 100.0]}
+
+SPEC = ("--spec", "spec.yaml", "--target", "target")
 
 
 @pytest.fixture
@@ -143,14 +144,14 @@ def test_no_labels_predictions_or_local_paths_are_sent(
     log_run(report, uri=client.tracking_uri, experiment="trials")
     parent, children = tracked(client)
     names = [a.path for a in client.list_artifacts(parent.info.run_id)]
-    assert names == ["specification.json"]
+    assert names == ["dataset.json", "specification.json"]
     for child in children:
         assert [a.path for a in client.list_artifacts(child.info.run_id)] == ["pipeline.py"]
     for item in (parent, *children):
         sent = {**item.data.params, **item.data.tags}
         assert not any(str(tmp_path) in value for value in sent.values())
     values = {str(value)[:8] for value in numeric_frame["signal"]}
-    files = [client.download_artifacts(parent.info.run_id, "specification.json")]
+    files = [client.download_artifacts(parent.info.run_id, name) for name in names]
     files += [client.download_artifacts(c.info.run_id, "pipeline.py") for c in children]
     for file in files:
         text = Path(file).read_text(encoding="utf-8")
@@ -186,7 +187,7 @@ def test_pipelines_can_be_read_and_compared(
     text = (DIR_EXAMPLES / "mixed-classification.yaml").read_text(encoding="utf-8")
     text = text.replace("  scaling:\n", "  scaling:\n    optional: true\n")
     text = text.replace("alpha: [1.0]", "alpha: [0.1, 1.0, 10.0]")
-    spec = load_specification(text, {"budget.trials": 6, "search.strategy": "random"})
+    spec = load_bound(text, {"budget.trials": 6, "search.strategy": "random"})
     count = 60
     data = pd.DataFrame(
         {
@@ -217,7 +218,7 @@ def test_pipelines_can_be_read_and_compared(
     assert winners[0].info.run_name in parent.data.tags["mlflow.note.content"]
     assert parent.info.run_name.startswith("random search")
     file = client.download_artifacts(parent.info.run_id, "specification.json")
-    assert load_specification(Path(file)) == spec
+    assert load_bound(Path(file)) == spec
 
 
 @pytest.fixture
@@ -227,8 +228,6 @@ def project(numeric_frame: pd.DataFrame, tmp_path: Path, monkeypatch: pytest.Mon
     (tmp_path / "spec.yaml").write_text(
         """
 version: 1
-task: classification
-columns: {target: target, numeric: [signal, noise]}
 evaluation: {metric: accuracy}
 pipeline: [imputer, model]
 steps:
@@ -244,7 +243,7 @@ def test_runs_are_tracked_locally_by_default(
     project: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setenv("AGEML_TRACK", "yes")
-    command = ["run", "spec.yaml", "--data", "houses.csv", "--seeds-repeats", "2"]
+    command = ["run", *SPEC, "--data", "houses.csv", "--seeds-repeats", "2"]
     assert main(command) == 0
     assert "home/mlflow.db" in capsys.readouterr().out
     client = MlflowClient(f"sqlite:///{project / 'home' / 'mlflow.db'}")
@@ -265,7 +264,7 @@ def test_runs_are_tracked_locally_by_default(
 def test_tracking_can_be_turned_off_or_named(
     project: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    command = ["run", "spec.yaml", "--data", "houses.csv"]
+    command = ["run", *SPEC, "--data", "houses.csv"]
     assert main([*command, "--track", "no"]) == 0
     assert [f.name for f in (project / "home").iterdir()] == ["runs"]
 

@@ -1,6 +1,5 @@
 """E4 acceptance: a model may say which admissible plans come first, and nothing else."""
 
-import json
 import threading
 from collections import Counter
 from pathlib import Path
@@ -346,13 +345,16 @@ def test_the_command_line_shows_preferences(
 ) -> None:
     data, file = tmp_path / "data.csv", tmp_path / "spec.yaml"
     numeric_frame.to_csv(data, index=False)
-    file.write_text(json.dumps(make_ranked().model_dump(mode="json")), encoding="utf-8")
+    file.write_text(
+        make_ranked().model_dump_json(include={*Specification.model_fields}), encoding="utf-8"
+    )
+    command = ["plan", "--spec", str(file), "--data", str(data), "--target", "target"]
     broker = ScriptedBroker(lambda _: prefer(model=[TREE, FOREST]))
     monkeypatch.setattr("ageml.llm.Broker.open", lambda _: broker)
-    assert main(["plan", str(file), "--data", str(data), "--search-shortlist", "1"]) == 0
+    assert main([*command, "--search-shortlist", "1"]) == 0
     output = capsys.readouterr().out
     assert f"scripted prefers model={TREE} or {FOREST} (0.8): it fits" in output
     assert [line[:2] for line in output.splitlines()[1:7]].count("* ") == 1
     broker.script = lambda _: {}
-    assert main(["plan", str(file), "--data", str(data)]) == 0
+    assert main(command) == 0
     assert "no preferences (invalid-response)" in capsys.readouterr().out

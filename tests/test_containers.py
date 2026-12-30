@@ -231,8 +231,7 @@ def test_the_command_line_runs_and_finalizes_in_containers(
     data, spec, runs = tmp_path / "data.csv", tmp_path / "spec.yaml", tmp_path / "runs"
     numeric_frame.to_csv(data, index=False)
     spec.write_text(
-        "version: 1\ntask: classification\n"
-        "columns: {target: target, numeric: [signal, noise]}\n"
+        "version: 1\n"
         "evaluation: {metric: accuracy}\n"
         "pipeline: [imputer, model]\n"
         "steps:\n"
@@ -240,7 +239,18 @@ def test_the_command_line_runs_and_finalizes_in_containers(
         "  model: {candidates: {logistic_regression@1: }}\n",
         encoding="utf-8",
     )
-    command = ["run", str(spec), "--data", str(data), "--runs-dir", str(runs), "--search-only"]
+    command = [
+        "run",
+        "--spec",
+        str(spec),
+        "--data",
+        str(data),
+        "--target",
+        "target",
+        "--runs-dir",
+        str(runs),
+        "--search-only",
+    ]
     assert main([*command, "--image", IMAGE]) == 0
     (directory,) = runs.iterdir()
     assert main(["finalize", str(directory)]) == 2  # it cannot leave its image

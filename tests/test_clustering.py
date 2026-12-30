@@ -6,14 +6,15 @@ from typing import Any
 import numpy as np
 import pandas as pd
 import pytest
+from builders import load_bound
 
 from ageml import api
 from ageml.components import COMPONENTS, METRICS
 from ageml.domain import ColumnRoles, EvaluationPlan, Partition, Success
 from ageml.evaluation import judge_output, partition, reference
 from ageml.pipelines import verify
-from ageml.resources import DIR_EXAMPLES
-from ageml.specification import Specification, SpecificationError, load_specification
+from ageml.resources import FILE_DEFAULT_SPECIFICATION
+from ageml.specification import BoundSpecification, SpecificationError, bind, load_specification
 
 COLUMNS = ColumnRoles(numeric=("a", "b"), categorical=("kind",), ignored=("truth",))
 CLUSTERERS = [name for name, item in COMPONENTS.items() if item.estimates == "clustering"]
@@ -42,13 +43,11 @@ def space_of(data: pd.DataFrame, split: Partition) -> pd.DataFrame:
     return space
 
 
-def specify(**overrides: Any) -> Specification:
-    text = (DIR_EXAMPLES / "default-clustering.yaml").read_text(encoding="utf-8")
-    text = text.replace("[number_1, number_2]", "[a, b]").replace(
-        "categorical: [category_1]", "categorical: [kind]\n  ignored: [truth]"
-    )
+def specify(**overrides: Any) -> BoundSpecification:
     changes = {"budget.trials": 8, "evaluation.folds": 2, "budget.plans": 100}
-    return load_specification(text, {**changes, **overrides})
+    return load_bound(
+        FILE_DEFAULT_SPECIFICATION, {**changes, **overrides}, "clustering", COLUMNS.model_dump()
+    )
 
 
 def test_the_default_profile_finds_known_groups(blobs: pd.DataFrame, tmp_path: Path) -> None:
@@ -85,7 +84,7 @@ pipeline: [model]
 steps:
   model: {{candidates: {{{use}: }}}}
 """
-    report = api.run(blobs, load_specification(text), runs_dir=tmp_path)
+    report = api.run(blobs, load_bound(text), runs_dir=tmp_path)
     (item,) = report.configurations
     assert verify(item.source, item.plan).admitted
     assert item.status == "complete", item.trials
@@ -134,11 +133,10 @@ def test_metrics_rank_a_good_grouping_first(blobs: pd.DataFrame) -> None:
 
 
 def test_targets_belong_to_supervised_tasks_only(blobs: pd.DataFrame) -> None:
-    text = (DIR_EXAMPLES / "default-clustering.yaml").read_text(encoding="utf-8")
+    spec = load_specification()
     with pytest.raises(SpecificationError, match=r"columns.target: clustering has no target"):
-        load_specification(text.replace("columns:\n", "columns:\n  target: truth\n"))
-    text = (DIR_EXAMPLES / "default-regression.yaml").read_text(encoding="utf-8")
+        bind(spec, "clustering", COLUMNS.model_copy(update={"target": "x"}))
     with pytest.raises(SpecificationError, match=r"columns.target: .*needs"):
-        load_specification(text.replace("  target: target\n", ""))
+        bind(spec, "regression", COLUMNS)
     with pytest.raises(SpecificationError, match="does not measure"):
         specify(**{"evaluation.metric": "accuracy"})

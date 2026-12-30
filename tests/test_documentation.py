@@ -11,7 +11,7 @@ from ruamel.yaml import YAML
 from ageml import api
 from ageml.components import COMPONENTS
 from ageml.runs import RunReport
-from ageml.specification import Specification, load_specification
+from ageml.specification import Inputs, Specification, load_specification
 
 DOCS = Path(__file__).parents[1] / "docs"
 RECORDS = {"RepeatReport", "RevisionPreview", "RunReport"}
@@ -58,13 +58,7 @@ def test_the_migration_guide_names_real_settings_and_components() -> None:
 
 def test_the_migrated_example_is_a_valid_specification() -> None:
     (example,) = re.findall(r"~~~yaml\n# 6\n(.*?)~~~", read("migration.md"), re.DOTALL)
-    header = """
-version: 1
-task: classification
-columns: {target: y, numeric: [x]}
-evaluation: {metric: accuracy}
-"""
-    assert load_specification(header + example).constraints
+    assert load_specification("version: 1\n" + example).constraints
 
 
 @pytest.mark.parametrize("name", ["api.md", "migration.md", "specification.md"])
@@ -93,4 +87,4 @@ def test_the_specification_in_the_readme_runs_and_is_easy_to_read(tmp_path: Path
         }
     )
     spec = load_specification(example, {"budget.trials": 2})
-    assert api.run(data, spec, runs_dir=tmp_path).best is not None
+    assert api.run(data, spec, Inputs(target="churned"), runs_dir=tmp_path).best is not None

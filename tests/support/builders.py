@@ -1,16 +1,40 @@
 """Shared specification and dataset builders."""
 
 import io
+import re
+from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pandas as pd
 from ruamel.yaml import YAML
 
-from ageml.domain import PipelinePlan
+from ageml.domain import ColumnRoles, PipelinePlan
 from ageml.pipelines import build_plan
 from ageml.resources import DIR_EXAMPLES
-from ageml.specification import Specification, load_specification
+from ageml.specification import BoundSpecification, bind, load_specification
+
+MIXED = {"target": "y", "numeric": ("x",), "categorical": ("colour",), "ignored": ("row",)}
+
+
+def load_bound(
+    source: str | Path,
+    overrides: Mapping[str, object] | None = None,
+    task: str = "classification",
+    columns: Mapping[str, Any] | None = None,
+) -> BoundSpecification:
+    """Load a specification and bind it to a task and columns, which its text may also state."""
+    text = source.read_text(encoding="utf-8") if isinstance(source, Path) else source
+    sections = {"task": task, "columns": columns or MIXED}
+    for section in sections:
+        pattern = rf"^{section}:.*\n(?:[ ]+.*\n)*"
+        if found := re.search(pattern, text, re.MULTILINE):
+            sections |= YAML(typ="safe", pure=True).load(found[0])
+            text = text.replace(found[0], "", 1)
+    roles = {k: tuple(v) if isinstance(v, list) else v for k, v in sections["columns"].items()}  # type: ignore[union-attr]
+    spec = load_specification(text, overrides or {})
+    return bind(spec, sections["task"], ColumnRoles.model_validate(roles))  # type: ignore[arg-type]
 
 
 def make_specification(
@@ -18,7 +42,7 @@ def make_specification(
     seeds: list[int] | None = None,
     use: str = "logistic_regression@1",
     **sections: Any,
-) -> Specification:
+) -> BoundSpecification:
     """A one-plan classification specification over `numeric_frame`."""
     content: dict[str, Any] = {
         "version": 1,
@@ -35,7 +59,7 @@ def make_specification(
     content.setdefault("pipeline", list(content["steps"]))  # by default, one step after another
     stream = io.StringIO()
     YAML(typ="safe", pure=True).dump(content, stream)
-    return load_specification(stream.getvalue())
+    return load_bound(stream.getvalue())
 
 
 def make_frame() -> pd.DataFrame:
@@ -48,7 +72,7 @@ def make_frame() -> pd.DataFrame:
 
 
 def example_plan() -> PipelinePlan:
-    spec = load_specification(DIR_EXAMPLES / "mixed-classification.yaml")
+    spec = load_bound(DIR_EXAMPLES / "mixed-classification.yaml")
     return build_plan(
         spec, {name: next(iter(step.candidates)) for name, step in spec.steps.items()}
     )

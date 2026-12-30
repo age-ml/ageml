@@ -5,6 +5,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
+from builders import MIXED, load_bound
 from sklearn.impute import IterativeImputer
 from sklearn.neural_network import MLPClassifier
 
@@ -15,7 +16,7 @@ from ageml.execution.worker import build
 from ageml.factory import BuildContext
 from ageml.pipelines import render
 from ageml.resources import DIR_EXAMPLES
-from ageml.specification import SpecificationError, load_specification
+from ageml.specification import SpecificationError
 
 
 def key(node: str, candidate: str, name: str) -> ParameterKey:
@@ -66,7 +67,7 @@ def mixed(task: str) -> pd.DataFrame:
 
 @pytest.mark.parametrize("task", ["classification", "regression"])
 def test_mixed_examples_run(task: str, tmp_path: Path) -> None:
-    spec = load_specification(DIR_EXAMPLES / f"mixed-{task}.yaml")
+    spec = load_bound(DIR_EXAMPLES / f"mixed-{task}.yaml", task=task)
     result = run(mixed(task), spec, runs_dir=tmp_path)
     assert result.specification == spec
     assert result.best is not None and result.best.score is not None
@@ -85,18 +86,18 @@ def test_mixed_examples_run(task: str, tmp_path: Path) -> None:
     ],
 )
 def test_preflight_rejects_mismatched_data(change: object, message: str, tmp_path: Path) -> None:
-    spec = load_specification(DIR_EXAMPLES / "mixed-classification.yaml")
+    spec = load_bound(DIR_EXAMPLES / "mixed-classification.yaml")
     with pytest.raises(SpecificationError, match=message):
         run(change(mixed("classification")), spec, runs_dir=tmp_path)  # type: ignore[operator]
     assert list(tmp_path.iterdir()) == []
 
 
-@pytest.mark.parametrize("role", ["sample_weight: row"])
+@pytest.mark.parametrize("role", ["sample_weight"])
 def test_unsupported_column_roles_fail_preflight(role: str, tmp_path: Path) -> None:
-    text = (DIR_EXAMPLES / "mixed-classification.yaml").read_text(encoding="utf-8")
-    text = text.replace("ignored: [row]", role)
-    with pytest.raises(SpecificationError, match=rf"columns.{role.split(':')[0]}.*not supported"):
-        run(mixed("classification"), load_specification(text), runs_dir=tmp_path)
+    columns = {**{k: v for k, v in MIXED.items() if k != "ignored"}, role: "row"}
+    spec = load_bound(DIR_EXAMPLES / "mixed-classification.yaml", columns=columns)
+    with pytest.raises(SpecificationError, match=rf"columns.{role}.*not supported"):
+        run(mixed("classification"), spec, runs_dir=tmp_path)
 
 
 def test_cli_validates_runs_and_prints_schema(
@@ -109,7 +110,8 @@ def test_cli_validates_runs_and_prints_schema(
     assert main(["schema"]) == 0
     assert '"title": "Specification"' in capsys.readouterr().out
     runs = tmp_path / "runs"
-    assert main(["run", example, "--data", str(data), "--runs-dir", str(runs)]) == 0
+    command = ["run", "--spec", example, "--data", str(data)]
+    assert main([*command, "--target", "y", "--runs-dir", str(runs)]) == 0
     (directory,) = runs.iterdir()
     output = capsys.readouterr().out
     assert str(directory) in output and "validation balanced_accuracy" in output

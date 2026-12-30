@@ -9,6 +9,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 import pytest
+from builders import load_bound
 from hypothesis import given, settings
 from hypothesis import strategies as st
 from ruamel.yaml import YAML
@@ -19,7 +20,7 @@ from ageml.api import run
 from ageml.domain import DataProfile
 from ageml.planning.planner import enumerate_plans, profile
 from ageml.planning.rules import admissible
-from ageml.specification import Specification, SpecificationError, load_specification
+from ageml.specification import BoundSpecification, SpecificationError
 
 SCALERS = ("standard_scaler@1", "min_max_scaler@1")
 MODELS = ("logistic_regression@1", "mlp_classifier@1")
@@ -55,13 +56,13 @@ def document(constraints: dict[str, Any] | None = None, **budget: Any) -> dict[s
     }
 
 
-def specification(content: dict[str, Any]) -> Specification:
+def specification(content: dict[str, Any]) -> BoundSpecification:
     stream = io.StringIO()
     YAML(typ="safe", pure=True).dump(content, stream)
-    return load_specification(stream.getvalue())
+    return load_bound(stream.getvalue())
 
 
-def selections(spec: Specification, facts: DataProfile = PROFILE) -> list[Selection]:
+def selections(spec: BoundSpecification, facts: DataProfile = PROFILE) -> list[Selection]:
     report = enumerate_plans(spec, facts)
     assert report.status in ("complete", "unsatisfiable")
     return [{c.step_id: c.candidate_id for c in p.selection} for p in report.plans]
@@ -356,8 +357,10 @@ def test_row_identity_does_not_depend_on_index_labels() -> None:
 def test_cli_lists_admissible_plans(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     data, spec = tmp_path / "data.csv", tmp_path / "spec.yaml"
     frame().to_csv(data, index=False)
-    YAML(typ="safe", pure=True).dump(document(plans=2), spec)
-    assert main(["plan", str(spec), "--data", str(data)]) == 0
+    content = document(plans=2)
+    del content["task"], content["columns"]
+    YAML(typ="safe", pure=True).dump(content, spec)
+    assert main(["plan", "--spec", str(spec), "--data", str(data), "--target", "outcome"]) == 0
     output = capsys.readouterr().out
     assert "bounded: 2 plans" in output
     assert "imputer=" in output

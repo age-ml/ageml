@@ -5,12 +5,18 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from builders import load_bound
 from ruamel.yaml import YAML
 
 from ageml.components import COMPONENTS, canonical_value
 from ageml.domain import Choices
 from ageml.resources import DIR_EXAMPLES
-from ageml.specification import Specification, SpecificationError, load_specification
+from ageml.specification import (
+    BoundSpecification,
+    Specification,
+    SpecificationError,
+    load_specification,
+)
 
 MODEL = "mlp_classifier@1"
 NETWORK = """  mlp_classifier@1:
@@ -40,27 +46,27 @@ steps:
 
 def rejected(text: str) -> dict[str, str]:
     with pytest.raises(SpecificationError) as error:
-        load_specification(text)
+        load_bound(text)
     for issue in error.value.issues:
         assert issue.path in str(error.value)
     return {issue.path: issue.message for issue in error.value.issues}
 
 
 def test_base_specification_loads() -> None:
-    spec = load_specification(BASE)
+    spec = load_bound(BASE)
     domain = spec.steps["classifier"].candidates[MODEL]["hidden_layer_sizes"]
     assert domain == Choices(values=((8,), (8, 4)))
-    assert Specification.model_validate_json(spec.canonical_payload()) == spec
+    assert BoundSpecification.model_validate_json(spec.canonical_payload()) == spec
 
 
 @pytest.mark.parametrize(
     ("old", "new", "path", "message"),
     [
-        ("  metric: accuracy", "  metric: accuracy\n  metric: accuracy", "line 9", "duplicate key"),
-        ("task: classification", "tsak: classification", "tsak", "not permitted"),
+        ("  metric: accuracy", "  metric: accuracy\n  metric: accuracy", "line 5", "duplicate key"),
+        ("version: 1", "version: 1\ntsak: 2", "tsak", "not permitted"),
         ("version: 1", "version: 2", "version", "1"),
         ("version: 1", "version: '1'", "version", "1"),
-        ("  classifier:", "  imputer:", "line 15", "duplicate key"),
+        ("  classifier:", "  imputer:", "line 11", "duplicate key"),
         (
             "max_iter: [10]",
             "max_iter: []",
@@ -116,9 +122,9 @@ def test_base_specification_loads() -> None:
             "steps.imputer.candidates.ridge@1",
             "not a model",
         ),
-        (NETWORK, "  ridge@1:", "pipeline", "classification"),
+        (NETWORK, "  ridge@1:", "evaluation.metric", "no candidate performs"),
         (NETWORK, "  pca@1:", "steps.classifier.candidates.pca@1", "needs a model"),
-        ("metric: accuracy", "metric: rmse", "evaluation.metric", "classification"),
+        ("metric: accuracy", "metric: rmse", "evaluation.metric", "no candidate performs"),
         ("metric: accuracy", "metric: nope", "evaluation.metric", "unknown"),
         ("numeric: [a, b]", "numeric: [a, y]", "columns.numeric.1", "target"),
         ("numeric: [a, b]", "numeric: []", "columns", "feature"),
@@ -148,7 +154,7 @@ def test_unrouted_columns_and_incompatible_kinds_reject() -> None:
 def test_loading_does_not_change_a_file(tmp_path: Path) -> None:
     file = tmp_path / "spec.yaml"
     file.write_text(BASE, encoding="utf-8")
-    assert load_specification(file) == load_specification(BASE)
+    assert load_bound(file) == load_bound(BASE)
     assert file.read_text(encoding="utf-8") == BASE
 
 
@@ -176,15 +182,13 @@ def test_packaged_examples_are_valid() -> None:
 def test_schema_is_generated_from_the_validated_model() -> None:
     schema = Specification.model_json_schema()
     assert json.dumps(schema)
-    assert set(schema["required"]) == {
-        *("version", "task", "columns", "evaluation", "pipeline", "steps")
-    }
+    assert set(schema["required"]) == {"version", "pipeline", "steps"}
 
 
 @pytest.mark.parametrize("metric", ["roc_auc", "log_loss"])
 def test_a_probability_metric_rejects_models_without_probabilities(metric: str) -> None:
     text = BASE.replace("metric: accuracy", f"metric: {metric}")
-    assert load_specification(text)
+    assert load_bound(text)
     issues = rejected(text + "      svc@1: {}\n")
     assert list(issues) == ["steps.classifier.candidates.svc@1"]
     assert "probabilities" in issues["steps.classifier.candidates.svc@1"]
@@ -193,7 +197,7 @@ def test_a_probability_metric_rejects_models_without_probabilities(metric: str) 
 def test_an_unknown_model_is_reported_once() -> None:
     with pytest.raises(SpecificationError) as error:
         text = BASE.replace("metric: accuracy", "metric: roc_auc")
-        load_specification(text.replace("mlp_classifier@1", "magic@1"))
+        load_bound(text.replace("mlp_classifier@1", "magic@1"))
     assert [issue.path for issue in error.value.issues] == ["steps.classifier.candidates.magic@1"]
 
 
@@ -206,8 +210,8 @@ constraints:
 
 
 def test_a_name_without_a_version_means_the_same_as_the_full_one() -> None:
-    full = load_specification(BASE + RULE)
-    brief = load_specification((BASE + RULE).replace("@1", ""))
+    full = load_bound(BASE + RULE)
+    brief = load_bound((BASE + RULE).replace("@1", ""))
     assert brief == full and brief.fingerprint == full.fingerprint
     assert "mlp_classifier@1" in brief.model_dump_json()  # so runs record what they used
 
@@ -215,12 +219,12 @@ def test_a_name_without_a_version_means_the_same_as_the_full_one() -> None:
 def test_a_name_without_a_version_means_the_latest(monkeypatch: pytest.MonkeyPatch) -> None:
     for later in ("mlp_classifier@10", "mlp_classifier@9"):
         monkeypatch.setitem(COMPONENTS, later, replace(COMPONENTS[MODEL], candidate_id=later))
-    brief = load_specification((BASE + RULE).replace("@1", ""))
+    brief = load_bound((BASE + RULE).replace("@1", ""))
     assert list(brief.steps["classifier"].candidates) == ["mlp_classifier@10"]
     assert brief.constraints["always"].require["classifier"] == ("mlp_classifier@10",)
-    pinned = load_specification(BASE + RULE)
+    pinned = load_bound(BASE + RULE)
     assert list(pinned.steps["classifier"].candidates) == [MODEL]
-    assert Specification.model_validate_json(pinned.model_dump_json()) == pinned
+    assert BoundSpecification.model_validate_json(pinned.model_dump_json()) == pinned
 
 
 def test_the_same_candidate_with_and_without_a_version_is_a_duplicate() -> None:

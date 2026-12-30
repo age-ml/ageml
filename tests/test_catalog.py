@@ -8,6 +8,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 import pytest
+from builders import load_bound
 from sklearn.base import clone
 from sklearn.metrics import r2_score
 from threadpoolctl import threadpool_limits
@@ -20,8 +21,8 @@ from ageml.execution.worker import build, observe
 from ageml.factory import BuildContext
 from ageml.pipelines import assign_seeds, render, validate_plan, verify
 from ageml.planning.planner import enumerate_plans, profile
-from ageml.resources import DIR_EXAMPLES
-from ageml.specification import load_specification
+from ageml.resources import DIR_EXAMPLES, FILE_DEFAULT_SPECIFICATION
+from ageml.specification import applicable
 
 type Values = dict[str, tuple[list[Any], list[Any]]]  # accepted and rejected
 
@@ -249,6 +250,13 @@ def test_encoders_accept_unseen_and_missing_categories(name: str) -> None:
         assert codes[:, 0].tolist() == [-1, -2]  # unseen and missing stay distinguishable
 
 
+TABLE = {
+    "target": "target",
+    "numeric": ("number_1", "number_2"),
+    "categorical": ("category_1",),
+}
+
+
 def table(task: str) -> pd.DataFrame:
     """A leading target, missing values in both kinds and categories unseen in training."""
     rng = np.random.default_rng(2)
@@ -271,7 +279,7 @@ def table(task: str) -> pd.DataFrame:
 
 @pytest.mark.parametrize("task", ["classification", "regression"])
 def test_default_profile_offers_the_catalog_and_runs(task: str, tmp_path: Path) -> None:
-    spec = load_specification(DIR_EXAMPLES / f"default-{task}.yaml")
+    spec = load_bound(FILE_DEFAULT_SPECIFICATION, task=task, columns=TABLE)
     offered = set(spec.steps[task].candidates)
     left_out = {
         "gaussian_nb@1",
@@ -301,11 +309,11 @@ def test_default_profile_offers_the_catalog_and_runs(task: str, tmp_path: Path) 
 
 @pytest.mark.parametrize("task", ["classification", "regression"])
 def test_default_profile_scales_and_one_hot_encodes_where_it_matters(task: str) -> None:
-    spec = load_specification(DIR_EXAMPLES / f"default-{task}.yaml")
+    spec = load_bound(FILE_DEFAULT_SPECIFICATION, task=task, columns=TABLE)
     spec = spec.model_copy(update={"budget": spec.budget.model_copy(update={"plans": 100})})
     facts = profile(spec, table(task))
     assert (facts.columns_with_missing, facts.numeric_with_missing) == (2, 1)
-    report = enumerate_plans(spec, facts)
+    report = enumerate_plans(applicable(spec)[0], facts)
     assert report.status == "complete"
     seen = set()
     for planned in report.plans:
@@ -324,13 +332,13 @@ def test_an_undeclared_parameter_gets_a_default_that_works(tmp_path: Path) -> No
     assert text.count(declared) == 1
     columns = {"target": "y", "number_1": "x", "category_1": "colour", "number_2": "row"}
     data = table("classification").rename(columns=columns)
-    spec = load_specification(text.replace(declared, ""))
+    spec = load_bound(text.replace(declared, ""))
     report = run(data, spec, runs_dir=tmp_path, finalize=False)
     (configuration,) = report.configurations
     assert configuration.status == "complete"
     chosen = {b.key.node_id: b.value for b in configuration.configuration.bindings}
     assert chosen["categorical-imputation"] == "most_frequent"
-    constant = load_specification(text.replace("[most_frequent]", "[constant]"))
+    constant = load_bound(text.replace("[most_frequent]", "[constant]"))
     (planned,) = enumerate_plans(constant, profile(constant, data)).plans
     domains = {d.key.node_id: d.domain for d in planned.plan.domains}
     assert domains["categorical-imputation"] == Choices(values=("constant",))
@@ -361,7 +369,7 @@ steps:
 
 
 def test_features_are_selected_and_classes_rebalanced_after_routing(tmp_path: Path) -> None:
-    report = run(table("classification"), load_specification(SELECTING), runs_dir=tmp_path)
+    report = run(table("classification"), load_bound(SELECTING), runs_dir=tmp_path)
     assert len(report.configurations) == 6
     assert [c.status for c in report.configurations] == ["complete"] * 6
     for item in report.configurations:
@@ -383,7 +391,7 @@ def test_features_are_selected_and_classes_rebalanced_after_routing(tmp_path: Pa
 )
 def test_misplaced_components_are_refused(old: str, new: str, message: str) -> None:
     with pytest.raises(ValueError, match=message):
-        load_specification(SELECTING.replace(old, new))
+        load_bound(SELECTING.replace(old, new))
 
 
 def test_resampling_without_its_library_is_refused_before_a_run(
@@ -391,7 +399,7 @@ def test_resampling_without_its_library_is_refused_before_a_run(
 ) -> None:
     monkeypatch.setitem(sys.modules, "imblearn", None)
     with pytest.raises(ValueError, match=r"age-ml\[imbalance\]"):
-        run(table("classification"), load_specification(SELECTING), runs_dir=tmp_path)
+        run(table("classification"), load_bound(SELECTING), runs_dir=tmp_path)
     assert not list(tmp_path.iterdir())
 
 

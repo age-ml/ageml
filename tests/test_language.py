@@ -6,6 +6,7 @@ from collections.abc import Iterator, Mapping
 from typing import Any
 
 import pytest
+from builders import load_bound
 from hypothesis import given, settings
 from hypothesis import strategies as st
 from ruamel.yaml import YAML
@@ -14,10 +15,9 @@ from ageml.domain import DataProfile
 from ageml.planning.planner import enumerate_plans, propose
 from ageml.planning.rules import admissible
 from ageml.specification import (
-    Specification,
+    BoundSpecification,
     SpecificationError,
     applicable,
-    load_specification,
 )
 
 FACTS = DataProfile(
@@ -62,13 +62,13 @@ constraints:
 Selection = dict[str, str | None]
 
 
-def load(content: Mapping[str, Any]) -> Specification:
+def load(content: Mapping[str, Any]) -> BoundSpecification:
     stream = io.StringIO()
     YAML(typ="safe", pure=True).dump(content, stream)
-    return load_specification(stream.getvalue())
+    return load_bound(stream.getvalue())
 
 
-def selections(spec: Specification, facts: DataProfile = FACTS) -> list[Selection]:
+def selections(spec: BoundSpecification, facts: DataProfile = FACTS) -> list[Selection]:
     report = enumerate_plans(applicable(spec)[0], facts)
     assert report.status in ("complete", "unsatisfiable")
     return [{c.step_id: c.candidate_id for c in p.selection} for p in report.plans]
@@ -76,26 +76,26 @@ def selections(spec: Specification, facts: DataProfile = FACTS) -> list[Selectio
 
 def rejected(text: str) -> dict[str, str]:
     with pytest.raises(SpecificationError) as error:
-        load_specification(text)
+        load_bound(text)
     return {issue.path: issue.message for issue in error.value.issues}
 
 
 def test_one_specification_covers_several_tasks() -> None:
-    found = selections(load_specification(GENERAL))
+    found = selections(load_bound(GENERAL))
     assert {s["classification"] for s in found} == {
         "random_forest_classifier@1",
         "k_neighbors_classifier@1",
     }
     assert len(found) == 3 + 2  # neighbours only with one of the scalers
     regression = GENERAL.replace("task: classification", "task: regression")
-    found = selections(load_specification(regression.replace("accuracy", "rmse")))
+    found = selections(load_bound(regression.replace("accuracy", "rmse")))
     assert {s["regression"] for s in found} == {"random_forest_regressor@1", "ridge@1"}
     assert len(found) == 3 * 2
 
 
 def test_what_does_not_apply_is_left_out_and_reported() -> None:
     text = GENERAL.replace("categorical: [country]", "ignored: [country]")
-    spec = load_specification(text)
+    spec = load_bound(text)
     reduced, ignored = applicable(spec)
     assert list(reduced.steps) == ["classification", "imputation", "scaling"]
     assert [line.partition(":")[0] for line in ignored] == ["encoding", "regression"]
@@ -113,7 +113,7 @@ def test_requirements_on_what_does_not_apply_count_as_met() -> None:
   never: {if: {encoding: any}, forbid: {scaling: any}}
 """
     text = GENERAL.replace("categorical: [country]", "ignored: [country]") + rules.lstrip("\n")
-    reduced, ignored = applicable(load_specification(text))
+    reduced, ignored = applicable(load_bound(text))
     assert set(reduced.constraints) == {"neighbors-need-scaling", "partly"}
     assert dict(reduced.constraints["partly"].require) == {"scaling": ("standard_scaler@1",)}
     assert {"impossible", "never"} <= {line.partition(":")[0] for line in ignored}
@@ -123,12 +123,12 @@ def test_the_planning_report_says_what_was_ignored() -> None:
     import pandas as pd
 
     data = pd.DataFrame({"churned": ["y", "n"] * 20, "age": [1.0] * 40, "country": ["a"] * 40})
-    report = propose(load_specification(GENERAL), data, None)
+    report = propose(load_bound(GENERAL), data, None)
     assert [line.partition(":")[0] for line in report.ignored] == ["regression"]
 
 
 def test_the_order_of_names_has_no_meaning() -> None:
-    spec = load_specification(GENERAL)
+    spec = load_bound(GENERAL)
     document = YAML(typ="safe", pure=True).load(GENERAL)
     for section in ("steps", "constraints"):
         document[section] = dict(reversed(document[section].items()))
@@ -140,12 +140,11 @@ def test_the_order_of_names_has_no_meaning() -> None:
 
 
 def test_a_specification_survives_being_stored() -> None:
-    named = load_specification(GENERAL).model_dump_json()
+    named = load_bound(GENERAL).model_dump_json()
     assert '"if"' in named and '"any"' in named
-    spec = Specification.model_validate_json(named)
-    assert spec == load_specification(GENERAL)
-    assert selections(spec) == selections(load_specification(GENERAL))
-    assert load_specification(named) == spec  # what is stored is itself a specification
+    spec = BoundSpecification.model_validate_json(named)
+    assert spec == load_bound(GENERAL)
+    assert selections(spec) == selections(load_bound(GENERAL))
 
 
 def test_a_named_block_means_what_it_means_in_place() -> None:
@@ -163,12 +162,12 @@ blocks:
   classification-or-regression: {choice: [classification, regression]}
 """,
     )
-    spec = load_specification(named)
-    assert selections(spec) == selections(load_specification(GENERAL))
+    spec = load_bound(named)
+    assert selections(spec) == selections(load_bound(GENERAL))
     (planned, *_) = enumerate_plans(applicable(spec)[0], FACTS).plans
     assert planned.plan.nodes[0].node_id == "preparation"
     without = named + "  bare: {forbid: {preparation: any}}\n"
-    assert enumerate_plans(applicable(load_specification(without))[0], FACTS).plans == ()
+    assert enumerate_plans(applicable(load_bound(without))[0], FACTS).plans == ()
 
 
 @pytest.mark.parametrize(
@@ -178,7 +177,7 @@ def test_names_match_whatever_their_spelling(name: str) -> None:
     other = GENERAL.replace("random_forest_classifier", name).replace(
         "n_estimators", "N-Estimators"
     )
-    assert load_specification(other) == load_specification(GENERAL)
+    assert load_bound(other) == load_bound(GENERAL)
 
 
 @pytest.mark.parametrize(
@@ -240,7 +239,8 @@ def test_a_task_needs_a_model() -> None:
                         "{n_estimators: [100, 300]}\n      k_neighbors_classifier: "
                         "{n_neighbors: [3, 10, 30]}\n", "")  # fmt: skip
     text = text.partition("constraints:")[0]
-    assert rejected(text) == {"pipeline": "no candidate performs classification"}
+    message = "accuracy measures classification, which no candidate performs"
+    assert rejected(text) == {"evaluation.metric": message}
 
 
 # A naive interpreter of the documented semantics, which shares no code with the product.

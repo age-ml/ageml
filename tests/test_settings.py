@@ -11,10 +11,13 @@ from ageml.__main__ import main
 from ageml.cli.settings import SPECIFIED, read_env_file, resolve
 from ageml.domain import seconds
 from ageml.resources import DIR_EXAMPLES
-from ageml.specification import Budget, load_specification
+from ageml.specification import Budget, Inputs, load_specification
 
 EXAMPLE = DIR_EXAMPLES / "mixed-classification.yaml"
 ROOT = Path(__file__).parents[1]
+
+INPUTS = Inputs(target="target")
+SPEC = ("--spec", "spec.yaml", "--target", "target")
 
 
 @pytest.mark.parametrize(
@@ -126,8 +129,6 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, numeric_frame: pd.D
     (tmp_path / "spec.yaml").write_text(
         """
 version: 1
-task: classification
-columns: {target: target, numeric: [signal, noise]}
 evaluation: {metric: accuracy, folds: 2}
 budget: {trials: 3, plans: 10}
 search: {strategy: random}
@@ -149,7 +150,7 @@ def test_the_command_line_applies_every_level(
         encoding="utf-8",
     )
     monkeypatch.setenv("AGEML_EVALUATION_FOLDS", "3")
-    command = ["run", "spec.yaml", "--data", "data.csv", "--evaluation-split-seed", "9"]
+    command = ["run", *SPEC, "--data", "data.csv", "--evaluation-split-seed", "9"]
     assert main([*command, "--search-only"]) == 0
     (directory,) = (project / "elsewhere").iterdir()
     report = api.load_run(directory)
@@ -176,16 +177,16 @@ def test_everything_defaults_to_one_folder(
     for variable in ("HOME", "USERPROFILE"):  # the second is that of Windows
         monkeypatch.setenv(variable, str(project))
     monkeypatch.delenv("AGEML_HOME")
-    assert main(["run", "spec.yaml", "--data", "data.csv", "--search-only"]) == 0
+    assert main(["run", *SPEC, "--data", "data.csv", "--search-only"]) == 0
     (first,) = (project / ".ageml" / "runs").iterdir()
     assert str(first) in capsys.readouterr().out
 
     spec = load_specification(project / "spec.yaml")
-    report = api.run(api.read_csv(project / "data.csv", spec), spec, finalize=False)
+    report = api.run(api.read_csv(project / "data.csv"), spec, INPUTS, finalize=False)
     assert report.directory.parent == first.parent
     repeated = load_specification(project / "spec.yaml", {"seeds.repeats": 2})
-    data = api.read_csv(project / "data.csv", repeated)
-    assert api.repeat(data, repeated, finalize=False).directory.parent == first.parent
+    data = api.read_csv(project / "data.csv")
+    assert api.repeat(data, repeated, INPUTS, finalize=False).directory.parent == first.parent
     assert not (project / "~").exists()
 
 

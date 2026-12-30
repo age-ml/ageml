@@ -16,6 +16,8 @@ from ageml.specification import Seeds, Specification, SpecificationError
 
 GRID = {"alpha": [1.0, 100.0]}
 
+SPEC = ("--spec", "spec.yaml", "--target", "target")
+
 
 def spec() -> Specification:
     evaluation = {"metric": "accuracy", "split_seed": 5}
@@ -92,8 +94,6 @@ def test_repeats_from_the_command_line(
     Path("spec.yaml").write_text(
         """
 version: 1
-task: classification
-columns: {target: target, numeric: [signal, noise]}
 evaluation: {metric: accuracy}
 pipeline: [imputer, model]
 steps:
@@ -102,7 +102,7 @@ steps:
 """,
         encoding="utf-8",
     )
-    command = ["run", "spec.yaml", "--data", "data.csv", "--seeds-repeats", "2"]
+    command = ["run", *SPEC, "--data", "data.csv", "--seeds-repeats", "2"]
     assert main([*command, "--search-only"]) == 0
     output = capsys.readouterr().out
     assert "over 2 of 2 repeats" in output and "test accuracy" not in output
