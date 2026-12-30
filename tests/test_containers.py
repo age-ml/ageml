@@ -307,7 +307,9 @@ def test_written_components_are_tried_trained_and_loaded_inside(
     numeric_frame: pd.DataFrame, tmp_path: Path
 ) -> None:
     def script(request: LLMRequest) -> Any:
-        return {"source": SCALER, "analysis": "", "problems": [], "verdict": "correct"}
+        if request.purpose == "component":
+            return {"plan": "", "source": SCALER}
+        return {"analysis": "", "problems": [], "verdict": "correct"}
 
     steps = {
         "imputer": {"candidates": {"simple_imputer": None}},
