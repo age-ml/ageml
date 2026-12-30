@@ -1,4 +1,4 @@
-"""S7 acceptance: provider adapters and the shared broker, against a loopback HTTP stub."""
+"""S7 acceptance: providers through LangChain and the shared broker, against a loopback stub."""
 
 import contextlib
 import json
@@ -6,7 +6,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from pydantic import ValidationError
@@ -18,20 +18,77 @@ type Reply = tuple[int, Any]
 SCHEMA = {"type": "object", "properties": {"answer": {"type": "string"}}, "required": ["answer"]}
 OLLAMA_OK = {
     "model": "stub",
-    "message": {"content": '{"answer": "yes"}', "thinking": "hidden"},
+    "message": {"role": "assistant", "content": '{"answer": "yes"}', "thinking": "hidden"},
+    "done": True,
     "done_reason": "stop",
     "prompt_eval_count": 7,
     "eval_count": 3,
 }
-GEMINI_OK = {
+YES = '{"answer": "yes"}'
+OPENAI_OK = {
+    "id": "1",
+    "object": "chat.completion",
+    "created": 1,
+    "model": "stub",
+    "choices": [
+        {
+            "index": 0,
+            "message": {"role": "assistant", "content": YES},
+            "finish_reason": "stop",
+        }
+    ],
+    "usage": {"prompt_tokens": 7, "completion_tokens": 3, "total_tokens": 10},
+}
+GOOGLE_OK = {
     "candidates": [
         {
-            "content": {"parts": [{"text": "hm", "thought": True}, {"text": '{"answer": "yes"}'}]},
+            "content": {"role": "model", "parts": [{"text": "hm", "thought": True}, {"text": YES}]},
             "finishReason": "STOP",
         }
     ],
-    "usageMetadata": {"promptTokenCount": 7, "candidatesTokenCount": 3},
-    "modelVersion": "stub-001",
+    "usageMetadata": {"promptTokenCount": 7, "candidatesTokenCount": 3, "totalTokenCount": 10},
+    "modelVersion": "stub",
+}
+ANTHROPIC_OK = {
+    "id": "1",
+    "type": "message",
+    "role": "assistant",
+    "model": "stub",
+    "content": [{"type": "tool_use", "id": "t", "name": "answer", "input": {"answer": "yes"}}],
+    "stop_reason": "tool_use",
+    "stop_sequence": None,
+    "usage": {"input_tokens": 7, "output_tokens": 3},
+}
+# Path, header that carries the key, where the token limit is, and a complete and a cut-off answer.
+PROVIDERS: dict[str, tuple[str, str, tuple[str, ...], Any, Any]] = {
+    "ollama": (
+        "/api/chat",
+        "authorization",
+        ("options", "num_predict"),
+        OLLAMA_OK,
+        {**OLLAMA_OK, "done_reason": "length"},
+    ),
+    "openai": (
+        "/chat/completions",
+        "authorization",
+        ("max_completion_tokens",),
+        OPENAI_OK,
+        {**OPENAI_OK, "choices": [{**OPENAI_OK["choices"][0], "finish_reason": "length"}]},  # type: ignore[index]
+    ),
+    "google_genai": (
+        "/v1beta/models/stub:generateContent",
+        "x-goog-api-key",
+        ("generationConfig", "maxOutputTokens"),
+        GOOGLE_OK,
+        {"candidates": [{**GOOGLE_OK["candidates"][0], "finishReason": "MAX_TOKENS"}]},  # type: ignore[index]
+    ),
+    "anthropic": (
+        "/v1/messages",
+        "authorization",
+        ("max_tokens",),
+        ANTHROPIC_OK,
+        {**ANTHROPIC_OK, "stop_reason": "max_tokens"},
+    ),
 }
 
 
@@ -61,6 +118,7 @@ class Stub:
                 self.send_response(status)
                 if status == 307:
                     self.send_header("Location", "/elsewhere")
+                self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(payload)))
                 self.end_headers()
                 with contextlib.suppress(OSError):  # the client may have given up
@@ -103,26 +161,101 @@ def ask(broker: Broker, journal: Journal | None = None, **options: Any) -> Compl
     return broker.ask(make_request(broker.llm), journal or Journal(10), **options)
 
 
-def test_ollama_exchange(stub: Stub) -> None:
+@pytest.mark.parametrize("provider", PROVIDERS)
+def test_every_provider_follows_the_same_contract(provider: str, stub: Stub) -> None:
+    path, header, limit, answer, _ = PROVIDERS[provider]
+    stub.script = lambda _: (200, answer)
     journal = Journal(10)
-    broker = Broker(make_llm(stub, temperature=0.5, seed=3, max_output_tokens=99), "key")
+    settings = {"provider": provider, "temperature": 0.5, "max_output_tokens": 99}
+    broker = Broker(make_llm(stub, **settings), "secret")
     reply = ask(broker, journal)
-    assert reply == Completion(
-        text='{"answer": "yes"}', model="stub", input_tokens=7, output_tokens=3
-    )
-    ((path, headers, body),) = stub.requests
-    assert path == "/api/chat"
-    assert headers["Authorization"] == "Bearer key"
-    assert body == {
-        "model": "stub",
-        "messages": [{"role": "user", "content": "question"}],
-        "stream": False,
-        "format": SCHEMA,
-        "options": {"temperature": 0.5, "seed": 3, "num_predict": 99},
-    }
+    assert reply == Completion(text=YES, model="stub", input_tokens=7, output_tokens=3)
+    ((called, headers, body),) = stub.requests
+    assert called == path  # the key never enters a URL
+    assert "secret" in {k.lower(): v for k, v in headers.items()}[header]
+    assert "question" in json.dumps(body) and '"answer"' in json.dumps(body)
+    found = body
+    for key in limit:
+        found = found[key]
+    assert found == 99
     (exchange,) = journal.exchanges
     assert exchange.request == make_request(broker.llm)
     assert exchange.completion == reply and exchange.failure is None
+
+
+@pytest.mark.parametrize("provider", PROVIDERS)
+def test_an_answer_that_was_cut_off_is_never_accepted(provider: str, stub: Stub) -> None:
+    stub.script = lambda _: (200, PROVIDERS[provider][4])
+    failure = ask(Broker(make_llm(stub, provider=provider), "secret"))
+    assert isinstance(failure, LLMFailure) and failure.kind == "invalid-response"
+
+
+@pytest.mark.parametrize("provider", PROVIDERS)
+@pytest.mark.parametrize(
+    ("status", "kind", "calls"),
+    [(400, "rejected", 1), (401, "rejected", 1), (429, "unavailable", 2), (503, "unavailable", 2)],
+)
+def test_no_provider_retries_behind_the_brokers_back(
+    provider: str, status: int, kind: str, calls: int, stub: Stub
+) -> None:
+    error = {"message": "bad key sk-secret", "code": status, "status": "X"}
+    stub.script = lambda _: (status, {"error": error if provider != "ollama" else "sk-secret"})
+    journal = Journal(10)
+    failure = ask(Broker(make_llm(stub, provider=provider), "sk-secret"), journal)
+    assert isinstance(failure, LLMFailure) and failure.kind == kind
+    assert len(stub.requests) == len(journal.exchanges) == calls
+    assert "sk-secret" not in failure.message
+
+
+def test_ollama_receives_every_setting(stub: Stub) -> None:
+    ask(Broker(make_llm(stub, temperature=0.5, seed=3, max_output_tokens=99)))
+    body = stub.requests[0][2]
+    assert body["options"] == {"temperature": 0.5, "seed": 3, "num_predict": 99}
+    assert body["format"]["properties"] == SCHEMA["properties"]
+    assert "think" not in body  # left to the model
+
+
+def test_a_temperature_can_be_left_to_the_model(stub: Stub) -> None:
+    ask(Broker(make_llm(stub, temperature=None)))
+    assert "temperature" not in stub.requests[0][2]["options"]
+
+
+def forget_environment() -> None:
+    from langsmith import utils
+
+    cast(Any, utils.get_env_var).cache_clear()
+
+
+def test_prompts_are_never_traced(stub: Stub, monkeypatch: pytest.MonkeyPatch) -> None:
+
+    monkeypatch.setenv("LANGSMITH_TRACING", "true")
+    monkeypatch.setenv("LANGSMITH_API_KEY", "k")
+    monkeypatch.setenv("LANGSMITH_ENDPOINT", f"{stub.url}/traces")
+    forget_environment()
+    try:
+        assert isinstance(ask(Broker(make_llm(stub))), Completion)
+        time.sleep(1)
+    finally:
+        monkeypatch.undo()
+        forget_environment()
+    assert [path for path, _, _ in stub.requests] == ["/api/chat"]
+
+
+def test_an_unusable_provider_is_reported_before_any_request() -> None:
+    with pytest.raises(ValueError, match="nonsense"):
+        Broker.open(LLM(provider="nonsense", model="m"))
+    with pytest.raises(ValueError, match="langchain-groq"):
+        Broker.open(LLM(provider="groq", model="m"))
+
+
+def test_a_key_in_the_providers_own_variable_is_not_repeated(
+    stub: Stub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-from-environment")
+    stub.script = lambda _: (400, {"error": {"message": "bad key sk-from-environment"}})
+    failure = ask(Broker.open(make_llm(stub, provider="openai")))
+    assert isinstance(failure, LLMFailure)
+    assert "bad key" in failure.message and "sk-from" not in failure.message
 
 
 @pytest.mark.parametrize("thinking", [True, False])
@@ -133,25 +266,7 @@ def test_ollama_can_be_told_whether_to_think(stub: Stub, thinking: bool) -> None
 
 def test_thinking_is_refused_where_it_would_be_ignored(stub: Stub) -> None:
     with pytest.raises(ValueError, match="only for ollama"):
-        make_llm(stub, provider="gemini", thinking=False)
-
-
-def test_gemini_exchange(stub: Stub) -> None:
-    stub.script = lambda _: (200, GEMINI_OK)
-    broker = Broker(make_llm(stub, provider="gemini", seed=3), "key")
-    reply = ask(broker)
-    assert isinstance(reply, Completion)
-    assert (reply.text, reply.model) == ('{"answer": "yes"}', "stub-001")
-    ((path, headers, body),) = stub.requests
-    assert path == "/v1beta/models/stub:generateContent"  # the key never enters a URL
-    assert {k.lower(): v for k, v in headers.items()}["x-goog-api-key"] == "key"
-    assert body["contents"] == [{"role": "user", "parts": [{"text": "question"}]}]
-    assert body["generationConfig"] == {
-        "temperature": 0.0,
-        "seed": 3,
-        "maxOutputTokens": 8192,
-        "responseFormat": {"text": {"mimeType": "APPLICATION_JSON", "schema": SCHEMA}},
-    }
+        make_llm(stub, provider="openai", thinking=False)
 
 
 @pytest.mark.parametrize(
@@ -178,13 +293,6 @@ def test_failures_are_classified_and_retried_only_when_useful(
     assert isinstance(failure, LLMFailure) and failure.kind == kind
     assert len(stub.requests) == calls
     assert [e.failure.kind for e in journal.exchanges if e.failure] == [kind] * calls
-
-
-def test_provider_diagnostics_never_carry_the_key(stub: Stub) -> None:
-    stub.script = lambda _: (400, {"error": "bad key sk-secret"})
-    failure = ask(Broker(make_llm(stub), "sk-secret"))
-    assert isinstance(failure, LLMFailure)
-    assert "bad key" in failure.message and "sk-secret" not in failure.message
 
 
 def test_a_retry_recovers_and_keeps_the_failed_attempt(stub: Stub) -> None:
@@ -260,7 +368,7 @@ def test_retries_consume_the_request_budget(stub: Stub) -> None:
 @pytest.mark.parametrize(
     "changes",
     [
-        {"provider": "other"},
+        {"provider": "../other"},
         {"base_url": "ftp://host"},
         {"base_url": "http://user:secret@host"},
         {"base_url": "http://host/?key=secret"},
@@ -286,4 +394,4 @@ def test_a_missing_key_is_reported_by_variable_name(
         Broker.open(llm)
     monkeypatch.setenv("STUB_KEY", "from-environment")
     assert isinstance(ask(Broker.open(llm)), Completion)
-    assert stub.requests[0][1]["Authorization"] == "Bearer from-environment"
+    assert stub.requests[0][1]["authorization"] == "Bearer from-environment"
