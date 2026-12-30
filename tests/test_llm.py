@@ -319,11 +319,10 @@ def test_a_slow_response_times_out(stub: Stub) -> None:
 
 
 def test_cancellation_returns_promptly_but_keeps_the_slot(stub: Stub) -> None:
-    release, stop = threading.Event(), threading.Event()
+    release = threading.Event()
     stub.script = lambda _: (200, OLLAMA_OK) if release.wait(10) else (500, {})
     broker, journal = Broker(make_llm(stub)), Journal(10)
-    threading.Timer(0.2, stop.set).start()
-    failure = ask(broker, journal, stopped=stop.is_set)
+    failure = ask(broker, journal, stopped=lambda: bool(stub.requests))
     assert isinstance(failure, LLMFailure) and failure.kind == "cancelled"
     assert [e.failure.kind for e in journal.exchanges if e.failure] == ["cancelled"]
     # The endpoint is still busy, so another caller must not reach it yet.
