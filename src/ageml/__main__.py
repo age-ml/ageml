@@ -7,9 +7,10 @@ import os
 import sys
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, get_args
 
 from ageml import __version__
+from ageml.domain import Task
 from ageml.settings import (
     FILE_ENV,
     LOCAL,
@@ -45,6 +46,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         "settings", help="show every setting, its value and where it comes from"
     )
     settings.add_argument("specification", type=Path, nargs="?")
+    candidates = commands.add_parser(
+        "candidates", help="show the components a specification can name"
+    ).add_subparsers(dest="action", required=True)
+    listing = candidates.add_parser("list", help="list them all, or those that suit a task")
+    listing.add_argument("--task", choices=get_args(Task.__value__))
+    show = candidates.add_parser("show", help="describe one, with its parameters and defaults")
+    show.add_argument("name", help="such as pca, or pca@1 for one version")
     for command in (validate, plan, run):
         command.add_argument("specification", type=Path, help="YAML file")
     for command in (plan, run):
@@ -88,6 +96,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(json.dumps(Specification.model_json_schema(), indent=2))
         return 0
     try:
+        if arguments.command == "candidates":
+            from ageml import catalog
+
+            listed = arguments.action == "list"
+            lines = catalog.table(arguments.task) if listed else catalog.describe(arguments.name)
+            print("\n".join(lines))
+            return 0
         for name, value in read_env_file(Path(FILE_ENV)).items():
             os.environ.setdefault(name, value)  # API keys may be there too
         for name in unknown_variables(os.environ):

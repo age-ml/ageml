@@ -80,7 +80,13 @@ AGE-ML and cannot be declared.
 
 ## Catalog
 
-These are the registered components; each parameter not listed keeps the library's value.
+These are the registered components; each parameter not listed keeps the library's value. The
+command line shows the same, with the values each parameter accepts and its default:
+
+~~~bash
+ageml candidates list --task regression  # or without a task, for all
+ageml candidates show pca                # the latest version; pca@1 for that one
+~~~
 
 | Transformer | Columns | Missing values | Parameters |
 |---|---|---|---|

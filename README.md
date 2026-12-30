@@ -42,7 +42,8 @@ constraints:
 ~~~
 
 Names mean the latest version of a component; write `standard_scaler@1` to
-[pin one](docs/specification.md#pipeline).
+[pin one](docs/specification.md#pipeline). `ageml candidates list` shows what you can name, and
+`ageml candidates show random_forest_classifier` the parameters of one, with what they accept.
 
 ~~~bash
 ageml validate specification.yaml

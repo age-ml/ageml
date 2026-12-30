@@ -36,7 +36,8 @@ report = api.run(data, spec, runs_dir=Path("runs"))
 | `revise(directory, edit=, metric=)` | Derive a run from an edit or another metric | `ageml revise` |
 
 `ageml validate` checks a specification, `ageml schema` prints its JSON Schema and
-`ageml settings` shows [what is in effect](specification.md#settings).
+`ageml settings` shows [what is in effect](specification.md#settings). `ageml candidates list` and
+`ageml candidates show NAME` describe [what a specification can name](specification.md#catalog).
 
 Operations that execute work share these options:
 
