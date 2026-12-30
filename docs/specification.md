@@ -68,10 +68,14 @@ inferred by fixed rules from all rows, shown before the run starts and recorded 
 | Kind of a column (`--numeric`, `--categorical`) | Numbers | `numeric` |
 | | Text, booleans, or digits with leading zeros in the file | `categorical` |
 | Left out (`--ignored`) | Consecutive whole numbers, one per row | `ignored`, as a row number |
+| | Whole numbers without repetitions in a column named like `customer_id` | `ignored`, as an identifier |
 | | Dates, or text that is mostly distinct, such as names and comments | `ignored` |
 
+A cell with only `?` is a missing value, as an empty one is.
+
 Check the answers: a code such as `40126` looks like a quantity, so declare it with
-`--categorical`. `--task` also takes a family, `prediction` or `structure`. A forgotten target is an
+`--categorical`, and a quantity padded to `00202` looks like a code, so declare it with `--numeric`.
+`--task` also takes a family, `prediction` or `structure`. A forgotten target is an
 error, never a clustering, unless the specification allows nothing else.
 
 `--group` keeps the rows of a group on one side of every split, and `--time` trains on the past and

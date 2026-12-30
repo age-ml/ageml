@@ -11,6 +11,7 @@ belong in the independent benchmarks repository.
   package imports only those before it, and only what their __init__ exports.
 - src/ageml/resources: packaged assets exposed through DIR_* and FILE_* Path constants.
 - tests: offline behavioral, property and contract tests as features arrive.
+- tests/data/uci: excerpts of public datasets, credited in their README.
 - scripts: contributor hooks and installed-wheel checks.
 - docs: architecture, provenance and the ordered reimplementation roadmap.
 

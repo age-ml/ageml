@@ -1,5 +1,6 @@
 """What a dataset adds to a specification: declared by the user, or else inferred by fixed rules."""
 
+import re
 from typing import TYPE_CHECKING, Literal
 
 from ageml.components import TASKS
@@ -15,6 +16,9 @@ if TYPE_CHECKING:
 FEW_VALUES = 20  # below, distinct values say nothing about a column
 MANY_NUMBERS = 30  # whole numbers with more distinct values than this are quantities
 DATE = r"(\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{4})([T ].*)?"
+
+# Such as id, customer_id, Id number and customerID, but not paid or humid.
+IDENTIFIER = re.compile(r"(^|[\W_])(?i:id)([\W_]|$)|[a-z]I[dD]$")
 
 type Role = Literal["numeric", "categorical", "ignored"]
 
@@ -118,9 +122,11 @@ def _role(column: "pd.Series") -> tuple[Role, str]:
         return "ignored", "no values"
     distinct = values.nunique()
     if is_numeric(column):
-        numbers_rows = distinct == len(column) > FEW_VALUES and is_integer_dtype(column)
-        if numbers_rows and int(values.max()) - int(values.min()) == distinct - 1:
-            return "ignored", "a row number"
+        if distinct == len(column) > FEW_VALUES and is_integer_dtype(column):
+            if int(values.max()) - int(values.min()) == distinct - 1:
+                return "ignored", "a row number"
+            if IDENTIFIER.search(str(column.name)):
+                return "ignored", "an identifier"
         return "numeric", "numbers"
     if is_datetime64_any_dtype(column) or is_timedelta64_dtype(column):
         return "ignored", "dates"

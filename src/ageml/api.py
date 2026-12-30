@@ -60,21 +60,25 @@ __all__ = [
     "run_plan",
 ]
 
+UNKNOWN = ["?", " ?"]  # what many published files write, besides what pandas recognizes
 RUNS_DIR = runs_folder(Path(defaults.HOME))
 
 
 def read_csv(path: Path, columns: ColumnRoles | None = None) -> pd.DataFrame:
-    """Read a CSV file, keeping declared categories, and codes such as 007, as the text they are."""
+    """Read a CSV file, keeping declared categories, and codes such as 007, as the text they are.
+
+    A lone question mark is a missing value, as an empty cell is.
+    """
     columns = columns or ColumnRoles()
     # shortcut: the file is read twice, sample the first time if large files make it slow
-    text = pd.read_csv(path, dtype="str")
+    text = pd.read_csv(path, dtype="str", na_values=UNKNOWN)
     coded = [
         name
         for name in text.columns
         if name not in columns.numeric and text[name].str.fullmatch(r"0\d+", na=False).any()
     ]
     kept = dict.fromkeys([*columns.categorical, *coded], "str")
-    return pd.read_csv(path, dtype=kept, low_memory=False)
+    return pd.read_csv(path, dtype=kept, na_values=UNKNOWN, low_memory=False)
 
 
 def inspect(

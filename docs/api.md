@@ -25,7 +25,7 @@ the completed specification, whose `inferred` lists each answer with its reason;
 
 | Operation | Purpose | Command |
 |---|---|---|
-| `read_csv(path, columns)` | Read a CSV file, keeping declared categories and codes such as `007` as text | `--data` |
+| `read_csv(path, columns)` | Read a CSV file, keeping declared categories and codes such as `007` as text, and `?` as missing | `--data` |
 | `inspect(data, specification, inputs)` | Infer what `inputs` leaves out, without running anything | |
 | `plan(data, specification, inputs)` | List admissible plans without running anything | `ageml plan` |
 | `run(data, specification, inputs, runs_dir=)` | Plan, search and finalize | `ageml run` |
