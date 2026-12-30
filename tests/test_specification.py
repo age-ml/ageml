@@ -1,12 +1,16 @@
 """S2 acceptance: strict loading with field paths and qualified parameter ownership."""
 
 import json
+from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import pytest
+from ruamel.yaml import YAML
 
 from ageml.domain import Choices
-from ageml.registry import canonical_value
+from ageml.registry import COMPONENTS, canonical_value
 from ageml.resources import DIR_EXAMPLES
 from ageml.specification import Specification, SpecificationError, load_specification
 
@@ -173,3 +177,55 @@ def test_an_unknown_model_is_reported_once() -> None:
         text = BASE.replace("metric: accuracy", "metric: roc_auc")
         load_specification(text.replace("mlp_classifier@1", "magic@1"))
     assert [issue.path for issue in error.value.issues] == ["pipeline.1.candidates.0.use"]
+
+
+MODEL = "mlp_classifier@1"
+RULE = """
+constraints:
+  - id: any
+    when: {steps: [{step: classifier, use: [mlp_classifier@1]}]}
+    require: [{step: classifier, use: [mlp_classifier@1]}]
+"""
+
+
+def test_a_name_without_a_version_means_the_same_as_the_full_one() -> None:
+    full = load_specification(BASE + RULE)
+    brief = load_specification((BASE + RULE).replace("@1", ""))
+    assert brief == full and brief.fingerprint == full.fingerprint
+    assert "mlp_classifier@1" in brief.model_dump_json()  # so runs record what they used
+
+
+def test_a_name_without_a_version_means_the_latest(monkeypatch: pytest.MonkeyPatch) -> None:
+    for later in ("mlp_classifier@10", "mlp_classifier@9"):
+        monkeypatch.setitem(COMPONENTS, later, replace(COMPONENTS[MODEL], candidate_id=later))
+    brief = load_specification((BASE + RULE).replace("@1", ""))
+    assert brief.pipeline[-1].candidates[0].use == "mlp_classifier@10"
+    assert brief.constraints[0].require[0].use == ("mlp_classifier@10",)
+    pinned = load_specification(BASE + RULE)
+    assert pinned.pipeline[-1].candidates[0].use == MODEL
+    assert Specification.model_validate_json(pinned.model_dump_json()) == pinned
+
+
+def test_the_same_candidate_with_and_without_a_version_is_a_duplicate() -> None:
+    issues = rejected(BASE + "      - use: mlp_classifier\n")
+    assert issues == {"pipeline.1.candidates.1.use": f"duplicate candidate {MODEL}"}
+
+
+@pytest.mark.parametrize("name", ["magic", "mlp_classifier@", "mlp_classifier@2", ""])
+def test_unknown_names_and_versions_are_refused(name: str) -> None:
+    issues = rejected(BASE.replace(MODEL, f"'{name}'"))
+    assert issues == {"pipeline.1.candidates.0.use": f"unknown candidate {name!r}"}
+
+
+def test_packaged_examples_name_versions() -> None:
+    def uses(node: Any) -> Iterator[str]:
+        if isinstance(node, dict):
+            found = node.get("use", [])
+            yield from [found] if isinstance(found, str) else found
+        for child in node.values() if isinstance(node, dict) else node:
+            if isinstance(child, dict | list):
+                yield from uses(child)
+
+    for file in DIR_EXAMPLES.glob("*.yaml"):
+        named = list(uses(YAML(typ="safe", pure=True).load(file.read_text(encoding="utf-8"))))
+        assert named and set(named) <= set(COMPONENTS), file.name

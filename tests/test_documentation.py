@@ -4,6 +4,7 @@ import inspect
 import re
 from pathlib import Path
 
+import pandas as pd
 import pytest
 from ruamel.yaml import YAML
 
@@ -76,3 +77,20 @@ def test_yaml_examples_use_known_fields_and_links_resolve(name: str) -> None:
     for target, anchor in re.findall(r"\]\(([\w-]+\.md)#?([\w-]*)\)", text):
         headings = re.findall(r"^#+ (.*)$", read(target), re.MULTILINE)
         assert not anchor or anchor in {h.lower().replace(" ", "-") for h in headings}
+
+
+def test_the_specification_in_the_readme_runs_and_is_easy_to_read(tmp_path: Path) -> None:
+    text = (DOCS.parent / "README.md").read_text(encoding="utf-8")
+    (example,) = re.findall(r"~~~yaml\n(.*?)~~~", text, re.DOTALL)
+    assert "@" not in example
+    ages = [float(20 + i % 50) for i in range(120)]
+    data = pd.DataFrame(
+        {
+            "age": ages,
+            "income": [None if i % 9 == 0 else float(i % 17) for i in range(120)],
+            "country": ["it", "fr", "de"] * 40,
+            "churned": ["yes" if age > 45 else "no" for age in ages],
+        }
+    )
+    spec = load_specification(example, {"budget.trials": 2})
+    assert api.run(data, spec, runs_dir=tmp_path).best is not None
