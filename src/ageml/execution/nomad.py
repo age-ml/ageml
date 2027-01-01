@@ -22,6 +22,7 @@ import zlib
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager, suppress
 from importlib.metadata import PackageNotFoundError, distribution, packages_distributions, version
+from itertools import chain
 from pathlib import Path
 from threading import Condition, Event
 from typing import Any, Protocol, Self
@@ -177,6 +178,7 @@ class NomadBackend:
         self.stopped: str | None = None  # why the cluster cannot be used any more
         self._job: str | None = None
         self._load: dict[str, int] = {}  # fits in each container that is ready
+        self._idle: dict[str, list[_Stream]] = {}  # commands that wait for another fit
         self._refreshed = 0.0
         self._free = Condition()
 
@@ -200,6 +202,9 @@ class NomadBackend:
         """Stop the job; the cluster's own clean-up removes what is left of it."""
         with self._free:
             job, self._job, self._load = self._job, None, {}
+            idle, self._idle = self._idle, {}
+        for stream in chain.from_iterable(idle.values()):
+            stream.close()
         atexit.unregister(self.close)
         if job is not None:
             try:
@@ -226,6 +231,10 @@ class NomadBackend:
                     except (OSError, EOFError, ValueError, zlib.error) as error:
                         lost = f"{type(error).__name__}: {error}"
                         logger.warning("a fit was lost, and is tried again: %s", lost)
+                        with self._free:  # whatever broke this connection may have broken them
+                            idle = self._idle.pop(allocation, [])
+                        for stream in idle:
+                            stream.close()
             except (OSError, ValueError) as error:
                 self.stopped = str(error)
                 logger.warning("the run stops, and can be resumed: %s", error)
@@ -322,12 +331,15 @@ class NomadBackend:
         # Hashed in pieces: many fits wait at once, and usually the worker has their rows.
         names = {file.name: _digest(file) for file in workspace.iterdir() if file.is_file()}
         places = {name: workspace / file for file, name in names.items()}
-        command = ["python", "-I", "-m", "ageml.execution.remote", FOLDER]
-        stream = _Stream(
-            self.cluster.connect(allocation, command),
-            cancel,
-            time.monotonic() + seconds + GRACE_SECONDS,
-        )
+        # Nomad loses about 1% of commands as they start, so each serves many fits.
+        with self._free:
+            idle = self._idle.get(allocation)
+            stream = idle.pop() if idle else None
+        if stream is None:
+            command = ["python", "-I", "-m", "ageml.execution.remote", FOLDER]
+            stream = _Stream(self.cluster.connect(allocation, command))
+        stream.cancel, stream.deadline = cancel, time.monotonic() + seconds + GRACE_SECONDS
+        reusable = False
         try:
             request = {"files": names, "seconds": seconds, "threads": self.threads}
             stream.write(json.dumps(request).encode() + b"\n")
@@ -336,10 +348,14 @@ class NomadBackend:
                 stream.write(b"%d\n" % len(packed) + packed)
             reply = json.loads(stream.line())
             model = stream.read(reply[FILE_MODEL])
+            with self._free:
+                if reusable := allocation in self._load:
+                    self._idle.setdefault(allocation, []).append(stream)
         except InterruptedError:
             return Failure(kind="cancelled", message="cancelled while running")
         finally:
-            stream.close()
+            if not reusable:
+                stream.close()
         outcome = OUTCOME.validate_python(reply[FILE_OUTCOME], strict=False)
         if model:
             (workspace / FILE_MODEL).write_bytes(zlib.decompress(model))
@@ -379,10 +395,10 @@ class NomadBackend:
 
 
 class _Stream:
-    """Bytes to and from a remote command, until a deadline or until cancelled."""
+    """Bytes to and from a remote command; each fit sets its own deadline and way to cancel."""
 
-    def __init__(self, connection: Connection, cancel: Event, deadline: float) -> None:
-        self.connection, self.cancel, self.deadline = connection, cancel, deadline
+    def __init__(self, connection: Connection) -> None:
+        self.connection, self.cancel, self.deadline = connection, Event(), 0.0
         self.ready, self.errors = bytearray(), bytearray()
 
     def write(self, content: bytes) -> None:

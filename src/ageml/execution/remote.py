@@ -1,6 +1,7 @@
-"""Serve one job to a coordinator elsewhere: `python -I -m ageml.execution.remote FOLDER`.
+"""Serve jobs to a coordinator elsewhere: `python -I -m ageml.execution.remote FOLDER`.
 
-Standard input and output are the connection. The coordinator names the files of a workspace by
+Standard input and output are the connection, which takes one job after another until its input
+ends. For each, the coordinator names the files of a workspace by
 their digests; the answer lists those not seen before, which it then sends. The reply is the
 outcome and, after a refit, the model. Files are kept in FOLDER, since most fits share their rows.
 """
@@ -12,9 +13,10 @@ import tempfile
 import time
 import zlib
 from contextlib import suppress
+from io import BufferedReader
 from pathlib import Path
 from threading import Event, Thread
-from typing import BinaryIO
+from typing import Any, BinaryIO, cast
 
 from ageml.domain import Failure, digest
 from ageml.execution.backends import LocalBackend
@@ -24,11 +26,14 @@ ALIVE = "alive"  # touched while in use, so that whoever started the container k
 BEAT_SECONDS = 10.0
 KEPT_BYTES = 20 << 30
 IN_USE_SECONDS = 3600
-FAREWELL_SECONDS = 600
 
 
-def serve(source: BinaryIO, sink: BinaryIO, folder: Path) -> None:
-    request = json.loads(source.readline())
+def serve(source: BufferedReader, sink: BinaryIO, folder: Path) -> None:
+    while line := source.readline():
+        _serve(json.loads(line), source, sink, folder)
+
+
+def _serve(request: Any, source: BufferedReader, sink: BinaryIO, folder: Path) -> None:
     files: dict[str, str] = request["files"]
     if unsafe := [n for n in (*files, *files.values()) if Path(n).name != n]:
         raise ValueError(f"not a file name: {unsafe[0]}")
@@ -42,8 +47,9 @@ def serve(source: BinaryIO, sink: BinaryIO, folder: Path) -> None:
         if digest(content) != name:
             raise ValueError("a file changed on its way")
         _keep(folder, name, content)
-    # The coordinator sends nothing else: the end of its input means that it left or cancelled.
-    Thread(target=_watch, args=(source, gone), daemon=True).start()
+    # The coordinator sends nothing during a fit: the end of its input means it left or cancelled.
+    watcher = Thread(target=_watch, args=(source, gone), daemon=True)
+    watcher.start()
     with tempfile.TemporaryDirectory(dir=folder, prefix="job-") as directory:
         workspace = Path(directory)
         for name, kept in files.items():
@@ -57,12 +63,14 @@ def serve(source: BinaryIO, sink: BinaryIO, folder: Path) -> None:
     reply = {FILE_OUTCOME: OUTCOME.dump_python(outcome, mode="json"), FILE_MODEL: len(content)}
     sink.write(json.dumps(reply).encode() + b"\n" + content)
     sink.flush()
-    gone.wait(FAREWELL_SECONDS)  # Nomad drops what was not yet received when a command ends
+    # Until another job or the end of the input. Nomad drops what was not yet received when a
+    # command ends, and a buffer loses data if two threads read from it.
+    watcher.join()
 
 
-def _watch(source: BinaryIO, gone: Event) -> None:
-    source.read(1)
-    gone.set()
+def _watch(source: BufferedReader, gone: Event) -> None:
+    if not source.peek(1):  # waits, and leaves the next job to be read
+        gone.set()
 
 
 def _touch(file: Path) -> bool:
@@ -99,5 +107,4 @@ def _beat(file: Path, done: Event) -> None:
 
 
 if __name__ == "__main__":
-    serve(sys.stdin.buffer, sys.stdout.buffer, Path(sys.argv[1]))
-    os._exit(0)  # a thread still waits for input, which would block a normal exit
+    serve(cast(BufferedReader, sys.stdin.buffer), sys.stdout.buffer, Path(sys.argv[1]))

@@ -89,7 +89,8 @@ the labels they are scored against.
 ## Remote execution
 
 `NomadBackend` keeps one batch job of identical containers and sends each staged workspace to one of
-them through `alloc exec`, whose standard streams carry a line of JSON and then files. There,
+them through `alloc exec`, whose standard streams carry a line of JSON and then files. A command
+serves one fit after another, because Nomad loses about 1% of commands as they start. There,
 `execution.remote` keeps files by digest, runs the same worker through `LocalBackend` and returns the
 outcome. The coordinator still owns the store: a container knows neither the run nor the cluster.
 The library travels inside the job specification, since the version in use may not be published.
