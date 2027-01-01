@@ -8,6 +8,7 @@ storage or open port on the workers. Containers that nobody uses end by themselv
 import atexit
 import base64
 import binascii
+import hashlib
 import io
 import json
 import logging
@@ -28,7 +29,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
-from ageml.domain import Failure, Outcome, digest
+from ageml.domain import Failure, Outcome
 from ageml.execution.jobs import FILE_MODEL, FILE_OUTCOME, OUTCOME
 
 __all__ = ["Cluster", "Connection", "NomadBackend", "NomadCluster", "default_image"]
@@ -310,9 +311,9 @@ class NomadBackend:
         return self.cluster.call(method, path, body)
 
     def _serve(self, allocation: str, workspace: Path, seconds: float, cancel: Event) -> Outcome:
-        contents = {file.name: file.read_bytes() for file in workspace.iterdir() if file.is_file()}
-        names = {name: digest(content) for name, content in contents.items()}
-        by_digest = {names[name]: content for name, content in contents.items()}
+        # Hashed in pieces: many fits wait at once, and usually the worker has their rows.
+        names = {file.name: _digest(file) for file in workspace.iterdir() if file.is_file()}
+        places = {name: workspace / file for file, name in names.items()}
         command = ["python", "-I", "-m", "ageml.execution.remote", FOLDER]
         stream = _Stream(
             self.cluster.connect(allocation, command),
@@ -323,7 +324,7 @@ class NomadBackend:
             request = {"files": names, "seconds": seconds, "threads": self.threads}
             stream.write(json.dumps(request).encode() + b"\n")
             for name in json.loads(stream.line()):
-                packed = zlib.compress(by_digest[name], 1)
+                packed = zlib.compress(places[name].read_bytes(), 1)
                 stream.write(b"%d\n" % len(packed) + packed)
             reply = json.loads(stream.line())
             model = stream.read(reply[FILE_MODEL])
@@ -438,6 +439,11 @@ def _connected() -> Iterator[None]:
         raise
     except Exception as error:
         raise ConnectionError(f"{type(error).__name__}: {error}") from None
+
+
+def _digest(file: Path) -> str:
+    with file.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 def default_image() -> str:
