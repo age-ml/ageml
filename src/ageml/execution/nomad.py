@@ -125,21 +125,22 @@ class NomadCluster:
 
         path = f"/v1/client/allocation/{allocation}/exec"
         url = self._url(path, task=TASK, tty="false", command=json.dumps(command))
-        try:
-            opening: Any = connect(
-                "ws" + url.removeprefix("http"),
-                ssl=self._tls,
-                additional_headers={"X-Nomad-Token": self._token},
-                max_size=None,
-                open_timeout=60,
-                ping_interval=30,
-                ping_timeout=120,
-                logger=QUIET,
-            )
-            connection: Connection = opening.__enter__()  # closed by whoever uses it
-        except InvalidStatus as error:
-            refused = error.response.status_code in (401, 403)
-            raise (PermissionError if refused else OSError)(f"Nomad: {error}") from None
+        with _connected():
+            try:
+                opening: Any = connect(
+                    "ws" + url.removeprefix("http"),
+                    ssl=self._tls,
+                    additional_headers={"X-Nomad-Token": self._token},
+                    max_size=None,
+                    open_timeout=60,
+                    ping_interval=30,
+                    ping_timeout=120,
+                    logger=QUIET,
+                )
+                connection: Connection = opening.__enter__()  # closed by whoever uses it
+            except InvalidStatus as error:
+                refused = error.response.status_code in (401, 403)
+                raise (PermissionError if refused else OSError)(f"Nomad: {error}") from None
         return connection
 
 
