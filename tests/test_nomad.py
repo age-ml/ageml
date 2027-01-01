@@ -118,7 +118,43 @@ def test_fits_are_shared_out_within_the_slots(cluster: PretendCluster, tmp_path:
             fit.join()
     assert len(outcomes) == 3
     used = [allocation for allocation, _ in cluster.commands]
-    assert len({*used[:2]}) == 2 and len(used) == 3
+    assert len({*used}) == 2 and len(used) == 2  # the third fit took over a command that was free
+
+
+def test_a_command_serves_one_fit_after_another_until_the_end(
+    cluster: PretendCluster, tmp_path: Path
+) -> None:
+    # Nomad loses about one in a hundred commands as they start, so few are started.
+    with NomadBackend(cluster=cluster) as backend:
+        for number in range(3):
+            outcome = backend.execute(stage(tmp_path / str(number)), 60, threading.Event())
+            assert isinstance(outcome, Success)
+        ((_, command),) = cluster.commands
+        assert command.process.poll() is None
+    assert command.process.wait(timeout=20) == 0
+
+
+def test_commands_that_ended_between_fits_are_replaced(
+    cluster: PretendCluster, tmp_path: Path
+) -> None:
+    with NomadBackend(slots=4, cluster=cluster) as backend:
+        fits = [
+            threading.Thread(
+                target=backend.execute, args=(stage(tmp_path / str(n)), 60, threading.Event())
+            )
+            for n in range(4)
+        ]
+        for fit in fits:
+            fit.start()
+        for fit in fits:
+            fit.join()
+        started = len(cluster.commands)
+        assert started > 3  # more than the times a fit is tried
+        for _, command in cluster.commands:
+            command.process.kill()
+            command.process.wait()
+        assert isinstance(backend.execute(stage(tmp_path / "b"), 60, threading.Event()), Success)
+    assert len(cluster.commands) == started + 1
 
 
 def test_time_and_cancellation_stop_the_remote_fit(cluster: PretendCluster, tmp_path: Path) -> None:
@@ -140,6 +176,7 @@ def test_a_lost_connection_is_tried_again(
         cluster.lost = 1
         assert isinstance(backend.execute(stage(tmp_path / "a"), 60, threading.Event()), Success)
         assert "tried again" in caplog.text
+    with NomadBackend(cluster=cluster) as backend:
         cluster.lost = 9
         cancel = threading.Event()
         outcome = backend.execute(stage(tmp_path / "b"), 60, cancel)
