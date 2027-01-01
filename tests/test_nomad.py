@@ -74,6 +74,32 @@ def test_files_travel_once_and_models_come_back(cluster: PretendCluster, tmp_pat
     )  # a job, and two tables that differ
 
 
+def test_the_worker_stays_until_its_answer_was_received(
+    cluster: PretendCluster, tmp_path: Path
+) -> None:
+    # Nomad drops the end of a large answer if the command that wrote it has already ended.
+    connect, ended = cluster.connect, []
+
+    def watched(allocation: str, command: list[str]) -> Any:
+        process = connect(allocation, command)
+        send = process.send
+
+        def check(message: str) -> None:
+            if "close" in json.loads(message)["stdin"]:
+                time.sleep(1)
+                ended.append(process.process.poll())
+            send(message)
+
+        process.send = check  # type: ignore[method-assign]
+        return process
+
+    cluster.connect = watched  # type: ignore[method-assign]
+    with NomadBackend(cluster=cluster) as backend:
+        backend.execute(stage(tmp_path / "a", mode="refit"), 60, threading.Event())
+    assert ended == [None]
+    assert cluster.commands[0][1].process.wait(timeout=20) == 0
+
+
 def test_fits_are_shared_out_within_the_slots(cluster: PretendCluster, tmp_path: Path) -> None:
     source = f"{FACTORY}import time; time.sleep(1)\n"
     outcomes = []
@@ -106,10 +132,13 @@ def test_time_and_cancellation_stop_the_remote_fit(cluster: PretendCluster, tmp_
     assert cluster.commands[-1][1].process.wait(timeout=20) == 0  # it noticed, and left
 
 
-def test_a_lost_connection_is_tried_again(cluster: PretendCluster, tmp_path: Path) -> None:
+def test_a_lost_connection_is_tried_again(
+    cluster: PretendCluster, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     with NomadBackend(cluster=cluster) as backend:
         cluster.lost = 1
         assert isinstance(backend.execute(stage(tmp_path / "a"), 60, threading.Event()), Success)
+        assert "tried again" in caplog.text
         cluster.lost = 9
         cancel = threading.Event()
         outcome = backend.execute(stage(tmp_path / "b"), 60, cancel)
@@ -236,3 +265,15 @@ def test_a_real_cluster_reproduces_the_local_run(
     assert remote.state == "complete"
     scores = [c.score for c in local.configurations]
     assert [c.score for c in remote.configurations] == pytest.approx(scores)
+
+
+@pytest.mark.nomad
+def test_a_real_cluster_returns_large_models(tmp_path: Path) -> None:
+    heavy = TREE.replace("    return T(random_state=0)", "    import os\n    t = T()\n    t.x = ")
+    heavy = heavy.rstrip("\n") + "os.urandom(30 << 20)\n    return t\n"
+    with NomadBackend(memory_mb=1024) as backend:
+        for number in range(5):
+            workspace = stage(tmp_path / str(number), heavy, mode="refit")
+            outcome = backend.execute(workspace, 60, threading.Event())
+            assert isinstance(outcome, Success), outcome
+            assert (workspace / FILE_MODEL).stat().st_size > 30 << 20
