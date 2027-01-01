@@ -3,6 +3,7 @@
 import base64
 import io
 import json
+import socket
 import subprocess
 import sys
 import tarfile
@@ -144,6 +145,23 @@ def test_a_lost_connection_is_tried_again(
         outcome = backend.execute(stage(tmp_path / "b"), 60, cancel)
     assert isinstance(outcome, Failure) and outcome.kind == "infrastructure-failure"
     assert "went away" in outcome.message and not cancel.is_set()
+
+
+def test_an_answer_that_is_not_http_counts_as_a_lost_connection() -> None:
+    with socket.create_server(("127.0.0.1", 0)) as server:
+
+        def hang_up() -> None:
+            client, _ = server.accept()
+            with client:
+                client.recv(65536)
+                client.sendall(b"not http\r\n\r\n")
+
+        thread = threading.Thread(target=hang_up, daemon=True)
+        thread.start()
+        cluster = NomadCluster({"NOMAD_ADDR": f"http://127.0.0.1:{server.getsockname()[1]}"})
+        with pytest.raises(ConnectionError, match="InvalidMessage"):
+            cluster.connect("allocation", ["true"])
+        thread.join(10)
 
 
 def test_an_expired_token_leaves_a_run_that_can_be_resumed(
