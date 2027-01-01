@@ -33,7 +33,7 @@ dependent work. Independent testing follows a frozen winner and exact refitted m
 | `planning` | Rule semantics, preferences, the solver and the planner |
 | `search` | Which plan and values to try next |
 | `evaluation` | Partitions, trusted scoring and aggregation |
-| `execution` | Jobs, the worker, and local or container backends |
+| `execution` | Jobs, the worker, and local, container or Nomad backends |
 | `runs` | The store, coordinator, finalization, reports, repeats and revisions |
 | `tracking`, `api`, `cli` | The MLflow view, user operations and the command line |
 
@@ -85,6 +85,18 @@ Build the image with `uv run poe worker-image`, again after changing the library
 and check the real isolation with `uv run poe container-test`. Those tests are separate from
 the offline suite. A worker can still report invented predictions; what it cannot obtain is
 the labels they are scored against.
+
+## Remote execution
+
+`NomadBackend` keeps one batch job of identical containers and sends each staged workspace to one of
+them through `alloc exec`, whose standard streams carry a line of JSON and then files. There,
+`execution.remote` keeps files by digest, runs the same worker through `LocalBackend` and returns the
+outcome. The coordinator still owns the store: a container knows neither the run nor the cluster.
+The library travels inside the job specification, since the version in use may not be published.
+
+Lost connections are retried, as fits have no effect until their outcome is committed. Trouble with
+Nomad itself says nothing about a pipeline, so it cancels the run instead of failing fits. Check a
+real cluster with `uv run poe nomad-test`.
 
 ## Language models
 

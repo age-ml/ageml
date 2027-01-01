@@ -11,7 +11,7 @@ from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Annotated, Any, NamedTuple, get_args, get_origin
 
-from pydantic import TypeAdapter, ValidationError
+from pydantic import Field, TypeAdapter, ValidationError
 
 from ageml import defaults
 from ageml.domain import EvaluationPolicy, Record
@@ -33,6 +33,9 @@ class Machine(Record):
     """Settings of this machine, which no specification contains."""
 
     image: str | None = defaults.IMAGE
+    nomad: Annotated[int, Field(ge=1)] | None = defaults.NOMAD
+    nomad_image: str | None = defaults.NOMAD_IMAGE
+    nomad_memory: int = Field(default=defaults.NOMAD_MEMORY, ge=256)
     allow_libraries: tuple[str, ...] = defaults.ALLOW_LIBRARIES
     home: str = defaults.HOME
     runs_dir: str | None = defaults.RUNS_DIR

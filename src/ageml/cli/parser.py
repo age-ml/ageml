@@ -86,10 +86,11 @@ def build_parser() -> argparse.ArgumentParser:
     for command in (inspect, plan):
         _add_settings(command, [machine["image"], libraries, *SPECIFIED])
     _add_settings(show, [libraries])
+    places = [machine[name] for name in ("image", "nomad", "nomad_image", "nomad_memory")]
     tracking = [machine[name] for name in ("home", "mlflow_uri", "mlflow_experiment")]
     for command in (resume, finalize, revise):
-        _add_settings(command, [machine["image"], libraries, machine["track"], *tracking])
-    _add_settings(predict, [machine["image"], libraries])
+        _add_settings(command, [*places, libraries, machine["track"], *tracking])
+    _add_settings(predict, [*places, libraries])
     _add_settings(track, tracking)
     return parser
 

@@ -36,6 +36,9 @@ mlflow = [
 imbalance = [
     "imbalanced-learn>=0.14.2",
 ]
+nomad = [
+    "websockets>=15",
+]
 
 [build-system]
 requires = ["uv_build>=0.14.0,<0.15.0"]
@@ -61,6 +64,7 @@ dev = [
     "pytest>=9.0.3",
     "pytest-xdist>=3.9.0",
     "ruff>=0.15.12",
+    "websockets>=15",
 ]
 
 [tool.poe.executor]
@@ -73,6 +77,7 @@ coverage-report = "coverage report -m"
 coverage-html = "coverage html"
 worker-image = "python scripts/worker_image.py"
 container-test = "pytest -m container -n 4"
+nomad-test = "pytest -m nomad"
 provider-test = "pytest -m provider -s"
 wheel-smoke = "python scripts/wheel_smoke.py"
 ci-test = ["test", "wheel-smoke"]
@@ -91,8 +96,9 @@ uninstall-hooks = "python scripts/githooks.py uninstall"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["tests/support"]
-addopts = "-ra --import-mode=importlib -m 'not container and not provider'"
+addopts = "-ra --import-mode=importlib -m 'not container and not provider and not nomad'"
 markers = [
+    "nomad: needs a Nomad cluster and its NOMAD_ variables; run with `poe nomad-test`",
     "container: needs Podman and the worker image; run with `poe container-test`",
     "provider: needs a real LLM endpoint; run with `poe provider-test`",
 ]

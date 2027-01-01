@@ -33,6 +33,7 @@ uv run python scripts/worker_image.py --tag localhost/ageml-xgboost --install xg
 
 ~~~bash
 uv run poe container-test  # needs the worker image
+uv run poe nomad-test      # needs a Nomad cluster and its NOMAD_ variables
 uv run poe provider-test   # needs AGEML_OLLAMA_URL and AGEML_OLLAMA_MODEL
 uv run poe ci-coverage     # with branch coverage; also tests the built wheel
 uv run poe coverage-report

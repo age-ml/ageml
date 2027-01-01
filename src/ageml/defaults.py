@@ -68,6 +68,9 @@ LLM_MAX_INFLIGHT = 1
 
 # this machine; never part of a specification
 IMAGE = None  # run fits as local processes
+NOMAD = None  # how many containers to keep on a Nomad cluster, for the fits of a run
+NOMAD_IMAGE = None  # the official Python image, of the version in use here
+NOMAD_MEMORY = 4096  # MiB for each fit
 ALLOW_LIBRARIES = ()  # besides scikit-learn and imbalanced-learn, whose classes may be named
 HOME = "~/.ageml"  # holds runs/ and the local MLflow store: mlflow.db and mlruns/
 RUNS_DIR = None  # `runs` in HOME

@@ -43,7 +43,8 @@ ageml run --data houses.csv --target price --llm-model qwen3.8:27b-q4_K_M \
 
 Write lists with commas and `none` to clear an optional value. Durations are numbers of seconds
 or use units: `500ms`, `90s`, `30m`, `1h30m`, `2d`. A few settings belong to the machine and
-are never in a specification: `--home`, `--runs-dir`, `--image`, `--track`, `--mlflow-uri` and
+are never in a specification: `--home`, `--runs-dir`, `--image`, `--nomad`, `--nomad-image`,
+`--nomad-memory`, `--allow-libraries`, `--track`, `--mlflow-uri` and
 `--mlflow-experiment`. In Python, pass `load_specification(file, {"budget.trials": 50})`; the
 library itself reads no `AGEML_` variable. `resume`, `finalize` and `revise` keep the settings
 their run was started with, apart from those of the machine.

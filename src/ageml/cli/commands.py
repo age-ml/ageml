@@ -6,6 +6,7 @@ import sys
 from argparse import Namespace
 from collections.abc import Callable, Mapping, Sequence
 from importlib.util import find_spec
+from math import ceil
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
 
@@ -27,9 +28,9 @@ from ageml.cli.settings import (
 if TYPE_CHECKING:
     import pandas as pd
 
-    from ageml.execution import ContainerBackend
+    from ageml.execution import Backend
     from ageml.runs import Observer
-    from ageml.specification import BoundSpecification, Inputs, Specification
+    from ageml.specification import BoundSpecification, Execution, Inputs, Specification
 
 
 class Invocation(NamedTuple):
@@ -67,9 +68,7 @@ class Invocation(NamedTuple):
             inputs,
             decide=decide,
             strict=strict,
-            backend=self.backend(specification.execution.threads)
-            if specification.written
-            else None,
+            backend=self.backend(specification.execution) if specification.written else None,
             approve=questions.approve if questions.interactive() else None,
         )
         if any(item.source in ("user", "model") for item in bound.inferred):
@@ -112,17 +111,31 @@ class Invocation(NamedTuple):
                 merged[name] = given.get(name) or (None if value in named else value)
         return Inputs(**merged)
 
-    def backend(self, threads: int) -> "ContainerBackend | None":
-        from ageml.execution import ContainerBackend
+    def backend(self, execution: "Execution") -> "Backend | None":
+        from ageml.execution import ContainerBackend, NomadBackend
 
-        return ContainerBackend(self.local.image, threads) if self.local.image else None
+        local = self.local
+        if local.nomad is None:
+            return ContainerBackend(local.image, execution.threads) if local.image else None
+        if local.image is not None:
+            raise ValueError("choose one of --nomad and --image: a cluster or local containers")
+        backend = NomadBackend(
+            instances=local.nomad,
+            slots=ceil(execution.workers / local.nomad),
+            threads=execution.threads,
+            memory_mb=local.nomad_memory,
+            image=local.nomad_image,
+            libraries=local.allow_libraries,
+        )
+        backend.start(lambda message: print(message, file=sys.stderr, flush=True))
+        return backend  # which stops its job when this process exits
 
-    def recorded_backend(self) -> "ContainerBackend | None":
+    def recorded_backend(self) -> "Backend | None":
         """The backend for a stored run, which keeps its number of threads."""
         from ageml import api
 
         report = api.load_run(self.arguments.directory)
-        return self.backend(report.request.execution.threads)
+        return self.backend(report.request.execution)
 
     def mlflow_uri(self) -> str:
         from ageml.tracking import local_store
@@ -247,7 +260,7 @@ def _run(invocation: Invocation) -> int:
     local = invocation.local
     options: dict[str, Any] = {
         "runs_dir": Path(local.runs_dir) if local.runs_dir else runs_folder(Path(local.home)),
-        "backend": invocation.backend(specification.execution.threads),
+        "backend": invocation.backend(specification.execution),
         "observer": invocation.observer(),
         "finalize": not arguments.search_only,
     }
@@ -258,11 +271,12 @@ def _run(invocation: Invocation) -> int:
 
 def _resume(invocation: Invocation) -> int:
     from ageml import api
+    from ageml.specification import Execution
 
     directory, finalize = invocation.arguments.directory, not invocation.arguments.search_only
     if _holds_repeats(directory):
         runs = api.load_repeats(directory).runs
-        backend = invocation.backend(runs[0].request.execution.threads if runs else 1)
+        backend = invocation.backend(runs[0].request.execution if runs else Execution())
         return output.repeats(
             api.resume_repeats(
                 directory, backend=backend, observer=invocation.observer(), finalize=finalize

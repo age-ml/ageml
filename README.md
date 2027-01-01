@@ -69,7 +69,7 @@ Without a target, look for groups: `ageml run --data customers.csv --task cluste
 | **Advise** | The model suggests values to try and what to try first, and applies rules written in plain words | Experience narrows the search. It only advises, so a wrong hint cannot break the conditions you wrote |
 | **Build** | Readable scikit-learn code from templates, or written by a model and checked | You can read, export and edit what runs |
 | **Extend** | Any scikit-learn class that handles new rows, other libraries, or a component [you describe in words](docs/language-models.md#components-in-your-own-words) | The catalog should not be the limit. Code a model wrote runs only in a container |
-| **Search** | Grid, random or Bayesian (TPE) search in parallel, within limits on trials and time | You decide the cost in advance |
+| **Search** | Grid, random or Bayesian (TPE) search in parallel, here or on a [Nomad cluster](docs/api.md#nomad), within limits on trials and time | You decide the cost in advance |
 | **Test** | Test rows are set aside first and used once, on the final model | A score that guided the search is too optimistic to report |
 | **Use** | Predictions for new files of any size, with class probabilities | A model is worth something when it is used |
 | **Trace** | Data, splits, seeds, code and environment are recorded, with optional [MLflow](docs/api.md#mlflow) tracking | Results can be explained, compared and reproduced |
@@ -171,7 +171,8 @@ predictions = api.predict(report.directory, data)
 | [Architecture](docs/architecture.md) | How it works inside |
 | [Benchmarks](https://github.com/age-ml/benchmarks) | Experiments and comparisons with other tools |
 
-Optional extras: `tpe` for adaptive search, `imbalance` for resampling, `mlflow` for tracking.
+Optional extras: `tpe` for adaptive search, `imbalance` for resampling, `mlflow` for tracking,
+`nomad` for clusters.
 `ageml settings` lists every option; each can also be an environment variable or a line in `.env`.
 
 ## Cite

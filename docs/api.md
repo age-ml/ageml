@@ -63,8 +63,9 @@ dataset, to be edited.
 
 Operations that execute work share these options:
 
-- `backend`: `LocalBackend(threads)` by default, or `ContainerBackend(image, threads)`, both
-  from `ageml.execution`. Source no one reviewed runs only in a container.
+- `backend`: `LocalBackend(threads)` by default, `ContainerBackend(image, threads)`, or
+  `NomadBackend(instances, slots)` for a [cluster](#nomad), all from `ageml.execution`. Source no
+  one reviewed runs only with `ContainerBackend`.
 - `broker`: an `ageml.llm.Broker`, to share one request limit between runs.
 - `observer`: a function called with an `ageml.runs.Event` after something was committed. Its
   failures are logged and change nothing.
@@ -134,6 +135,45 @@ AGE-ML keeps everything in one folder, `~/.ageml` unless `--home` or `AGEML_HOME
 `--runs-dir`, or `runs_dir=` in Python, puts runs elsewhere. A run directory holds a copy of the
 data and can be moved or deleted on its own; no run is ever deleted automatically. A server is
 given with `--mlflow-uri http://HOST:5000`.
+
+## Nomad
+
+With `age-ml[nomad]`, the fits of a run can go to a [Nomad](https://www.nomadproject.io) cluster.
+Planning, language models, scores and storage stay on your machine.
+
+~~~bash
+export NOMAD_ADDR=https://nomad:4646 NOMAD_NAMESPACE=mine NOMAD_CACERT=ca.pem   # as for `nomad`
+export NOMAD_TOKEN=...            # never stored, nor sent to the workers
+ageml run --data churn.csv --target churned --nomad 4 --execution-workers 32
+~~~
+
+This keeps four containers, each with a core for every one of its eight simultaneous fits, until
+the run ends. They start from the official Python image and install the versions of scikit-learn
+and the other packages that you use, so there is no image to build and no registry to run.
+
+| Setting | Meaning |
+|---|---|
+| `--nomad`, `AGEML_NOMAD` | Containers to keep; `execution.workers` is the total of fits at once |
+| `--nomad-memory`, `AGEML_NOMAD_MEMORY` | MiB for each fit; 4096 by default |
+| `--nomad-image`, `AGEML_NOMAD_IMAGE` | Another image with the same version of Python, `pip` and `sh` |
+
+- **What the cluster needs.** The Docker driver and access to PyPI from the workers. The token must
+  be able to submit jobs, read files and run commands in allocations (`alloc-exec`). Files travel
+  through Nomad's API, compressed, and each container receives a file only once.
+- **Your data goes there.** Development rows and labels are copied to the workers, and removed with the
+  containers. Test rows follow only for the final test, without their labels.
+- **Interruptions.** A fit whose container is lost is tried elsewhere. If the token expires or Nomad
+  cannot be reached, the run stops and `ageml resume --nomad 4` continues it. Containers stop with
+  the run, or by themselves after 15 minutes without work.
+- **Not a sandbox.** Containers have a network, so pipelines written by a language model are refused
+  there; use `--image`.
+
+~~~python
+from ageml.execution import NomadBackend
+
+with NomadBackend(instances=4, slots=8) as backend:  # several runs can share it
+    api.run(data, spec, backend=backend)
+~~~
 
 ## MLflow
 
