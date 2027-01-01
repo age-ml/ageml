@@ -24,6 +24,7 @@ ALIVE = "alive"  # touched while in use, so that whoever started the container k
 BEAT_SECONDS = 10.0
 KEPT_BYTES = 20 << 30
 IN_USE_SECONDS = 3600
+FAREWELL_SECONDS = 600
 
 
 def serve(source: BinaryIO, sink: BinaryIO, folder: Path) -> None:
@@ -56,6 +57,7 @@ def serve(source: BinaryIO, sink: BinaryIO, folder: Path) -> None:
     reply = {FILE_OUTCOME: OUTCOME.dump_python(outcome, mode="json"), FILE_MODEL: len(content)}
     sink.write(json.dumps(reply).encode() + b"\n" + content)
     sink.flush()
+    gone.wait(FAREWELL_SECONDS)  # Nomad drops what was not yet received when a command ends
 
 
 def _watch(source: BinaryIO, gone: Event) -> None:

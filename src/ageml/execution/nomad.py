@@ -36,6 +36,11 @@ __all__ = ["Cluster", "Connection", "NomadBackend", "NomadCluster", "default_ima
 
 logger = logging.getLogger(__name__)
 
+# The WebSocket library logs a server that hangs up first as an internal error. Whatever is lost is
+# raised to `execute`, which reports it.
+QUIET = logging.getLogger(f"{__name__}.connection")
+QUIET.setLevel(logging.CRITICAL)
+
 # The same as Docker Hub's official image, without its limit on anonymous downloads.
 IMAGES = "public.ecr.aws/docker/library/python"
 PACKAGES = ("numpy", "pandas", "scipy", "scikit-learn", "pydantic")
@@ -129,6 +134,7 @@ class NomadCluster:
                 open_timeout=60,
                 ping_interval=30,
                 ping_timeout=120,
+                logger=QUIET,
             )
             connection: Connection = opening.__enter__()  # closed by whoever uses it
         except InvalidStatus as error:
@@ -218,6 +224,7 @@ class NomadBackend:
                         raise
                     except (OSError, EOFError, ValueError, zlib.error) as error:
                         lost = f"{type(error).__name__}: {error}"
+                        logger.warning("a fit was lost, and is tried again: %s", lost)
             except (OSError, ValueError) as error:
                 self.stopped = str(error)
                 logger.warning("the run stops, and can be resumed: %s", error)
