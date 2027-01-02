@@ -137,3 +137,40 @@ def test_runs_made_before_this_setting_can_still_be_read() -> None:
 def test_stopping_must_leave_folds_to_save() -> None:
     with pytest.raises(SpecificationError, match="stop_after"):
         race([1.0], stop_after=FOLDS)
+
+
+@pytest.mark.parametrize(
+    ("search", "folds", "expected"),
+    [
+        ({"strategy": "guided"}, 10, ("adaptive", 5)),
+        ({"strategy": "guided"}, 5, ("adaptive", None)),  # nothing would be saved
+        ({"strategy": "guided", "turns": "equal", "stop_after": 3}, 10, ("equal", 3)),
+        ({"strategy": "guided", "stop_after": "never"}, 10, ("adaptive", None)),
+        ({"strategy": "tpe"}, 10, ("equal", None)),
+        ({"strategy": "tpe", "stop_after": "never"}, 10, ("equal", None)),
+    ],
+)
+def test_guided_search_combines_what_saves_budget_unless_told_otherwise(
+    search: dict[str, Any], folds: int, expected: tuple[str, int | None]
+) -> None:
+    spec = make_specification({"alpha": [1.0]}, search=search, evaluation={"folds": folds})
+    assert (spec.search.turns, spec.search.first_folds) == expected
+    assert spec.search.settled(folds) == spec.search  # also when it is read from a run
+
+
+def test_guided_search_learns_like_tpe(numeric_frame: pd.DataFrame, tmp_path: Path) -> None:
+    alpha = {"low": 0.001, "high": 1000.0, "log": True}
+    explicit, guided = (
+        run(
+            numeric_frame,
+            race(alpha, **{"batch": 3, **search}),
+            runs_dir=tmp_path,
+            backend=ScoringBackend(),
+        )
+        for search in (
+            {"strategy": "tpe", "turns": "adaptive"},
+            {"strategy": "guided"},
+        )
+    )
+    assert guided.proposals == explicit.proposals
+    assert [c.status for c in guided.configurations] == [c.status for c in explicit.configurations]

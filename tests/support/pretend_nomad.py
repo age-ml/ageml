@@ -17,6 +17,7 @@ class Process:
         self.process = subprocess.Popen(
             command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE
         )
+        self.errors = b""
         self.messages: queue.Queue[dict[str, Any]] = queue.Queue()
         threads = [
             threading.Thread(target=self._read, args=(name,), daemon=True)
@@ -29,6 +30,8 @@ class Process:
     def _read(self, name: str) -> None:
         stream = getattr(self.process, name)
         while data := stream.read1(1 << 16):
+            if name == "stderr":
+                self.errors += data
             self.messages.put({name: {"data": base64.b64encode(data).decode()}})
 
     def _end(self, threads: list[threading.Thread]) -> None:

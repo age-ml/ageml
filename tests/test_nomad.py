@@ -166,7 +166,8 @@ def test_time_and_cancellation_stop_the_remote_fit(cluster: PretendCluster, tmp_
         threading.Timer(1.5, cancel.set).start()
         stopped = backend.execute(stage(tmp_path / "stopped", endless), 60, cancel)
         assert isinstance(stopped, Failure) and stopped.kind == "cancelled"
-    assert cluster.commands[-1][1].process.wait(timeout=20) == 0  # it noticed, and left
+    worker = cluster.commands[-1][1]
+    assert worker.process.wait(timeout=20) == 0, worker.errors  # it noticed, and left
 
 
 def test_a_lost_connection_is_tried_again(
