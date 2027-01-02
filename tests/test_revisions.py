@@ -117,6 +117,33 @@ def test_an_edit_is_a_child_revision_and_reruns_only_its_own_trials(
     assert api.load_run(second.directory) == second
 
 
+def test_a_configuration_given_up_stays_so_after_an_edit_of_another(
+    numeric_frame: pd.DataFrame, tmp_path: Path
+) -> None:
+    steps = {
+        "imputer": IMPUTER,
+        "model": {"candidates": {"logistic_regression@1": {"alpha": [100.0, 0.001]}, **MLP}},
+    }
+    spec = make_specification(
+        steps=steps,
+        evaluation={"metric": "log_loss", "folds": 5},
+        search={"batch": 1, "stop_after": 2},
+    )
+    first = api.run(numeric_frame, spec, runs_dir=tmp_path, backend=Container())
+    linear = plan_of(first, "logistic_regression@1").fingerprint
+    assert [c.status for c in first.configurations if c.plan.fingerprint == linear] == [
+        "complete",
+        "stopped",
+    ]
+    folder = export(first, tmp_path / "edit", "mlp_classifier@1")
+    comment(folder)
+    preview = api.preview_revision(first.directory, edit=folder, backend=Container())
+    assert sorted((work.reused, work.fits) for work in preview.work)[-2:] == [(2, 0), (5, 0)]
+    second = api.revise(first.directory, edit=folder, backend=Container())
+    assert scores(second) == scores(first)
+    assert [c.status for c in second.configurations] == [c.status for c in first.configurations]
+
+
 def test_changed_structure_needs_a_matching_plan(
     numeric_frame: pd.DataFrame, tmp_path: Path
 ) -> None:
