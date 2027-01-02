@@ -20,6 +20,7 @@ def bind(
         {
             **shared,
             "evaluation": EvaluationPlan.model_validate(evaluation),
+            "search": spec.search.settled(spec.evaluation.folds * len(spec.seeds.estimator)),
             "task": task,
             "columns": columns,
             "inferred": inferred,

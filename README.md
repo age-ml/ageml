@@ -171,7 +171,7 @@ predictions = api.predict(report.directory, data)
 | [Architecture](docs/architecture.md) | How it works inside |
 | [Benchmarks](https://github.com/age-ml/benchmarks) | Experiments and comparisons with other tools |
 
-Optional extras: `tpe` for adaptive search, `imbalance` for resampling, `mlflow` for tracking,
+Optional extras: `tpe` for `tpe` and `guided` search, `imbalance` for resampling, `mlflow` for tracking,
 `nomad` for clusters.
 `ageml settings` lists every option; each can also be an environment variable or a line in `.env`.
 

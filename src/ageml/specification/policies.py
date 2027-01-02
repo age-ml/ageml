@@ -47,20 +47,39 @@ class Execution(Record):
 class SearchPolicy(Record):
     """How values are chosen. Learning happens only between batches, so choices are repeatable."""
 
-    strategy: Literal["grid", "random", "tpe"] = defaults.SEARCH_STRATEGY
+    # `guided` is tpe with adaptive turns and early stopping, unless these are declared.
+    strategy: Literal["grid", "random", "tpe", "guided"] = defaults.SEARCH_STRATEGY
     batch: int = Field(default=defaults.SEARCH_BATCH, ge=1)  # configurations between learning
-    turns: Literal["equal", "adaptive"] = defaults.TURNS  # adaptive: more for plans that score well
+    # adaptive: more for plans that score well
+    turns: Literal["equal", "adaptive"] | None = defaults.TURNS
     prioritizer: Literal["none", "llm"] = defaults.PRIORITIZER  # who says what to try first
     # Preferred plans at most; none for as many as exploration allows.
     shortlist: Annotated[int, Field(ge=1)] | None = defaults.SHORTLIST
     exploration: float = Field(
         default=defaults.EXPLORATION, gt=0, le=1
     )  # share of turns for all plans
-    # Folds after which a configuration clearly worse than the best is given up; none for never.
+    # Folds after which a configuration clearly worse than the best is given up.
     # Left out of records when unset, or the digests of older runs would not match.
-    stop_after: Annotated[int, Field(ge=2)] | None = Field(
+    stop_after: Annotated[int, Field(ge=2)] | Literal["never"] | None = Field(
         default=defaults.STOP_AFTER, exclude_if=lambda value: value is None
     )
+
+    def settled(self, fits: int) -> "SearchPolicy":
+        """With what the strategy implies, for configurations of so many fits."""
+        guided = self.strategy == "guided"
+        worthwhile = guided and fits > defaults.GUIDED_STOP_AFTER
+        return self.model_copy(
+            update={
+                "turns": self.turns or ("adaptive" if guided else "equal"),
+                "stop_after": self.stop_after
+                or (defaults.GUIDED_STOP_AFTER if worthwhile else None),
+            }
+        )
+
+    @property
+    def first_folds(self) -> int | None:
+        """How many folds come before the comparison with the best, if there is one."""
+        return self.stop_after if isinstance(self.stop_after, int) else None
 
 
 class GenerationPolicy(Record):

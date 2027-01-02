@@ -312,7 +312,7 @@ class Coordinator:
         folds = len(self.partition.folds)
         proposal = Proposal(plan=plan, bindings=configuration.bindings)
         group = Group(proposal, {trial.fingerprint: [None] * folds for trial in trials})
-        if self.request.search.stop_after is not None and (best := self.search.rival(proposal)):
+        if self.request.search.first_folds is not None and (best := self.search.rival(proposal)):
             key = identify(best.plan.fingerprint, best.bindings)
             group.rival = next(
                 name
@@ -325,7 +325,7 @@ class Coordinator:
 
     def _plan(self, configuration: str, tasks: Sequence[Task]) -> None:
         """Queue fits, but hold back those that wait for a comparison with the best."""
-        group, first = self.groups[configuration], self.request.search.stop_after
+        group, first = self.groups[configuration], self.request.search.first_folds
         if group.rival is None or first is None:
             self.queue.extend(tasks)
             return
@@ -344,7 +344,7 @@ class Coordinator:
 
     def _compare(self, configuration: str) -> None:
         """After its first folds, give up a configuration clearly worse than its rival on them."""
-        group, first = self.groups[configuration], self.request.search.stop_after
+        group, first = self.groups[configuration], self.request.search.first_folds
         if group.rival is None or first is None or configuration in self.dropped:
             return
         scores = [score for score in group.scores[:first] if score is not None]

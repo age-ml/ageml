@@ -14,6 +14,7 @@ from ageml.specification import SearchPolicy
 if TYPE_CHECKING:
     from optuna.distributions import BaseDistribution
 
+LEARNING = ("tpe", "guided")  # the strategies that ask Optuna
 DRAWS = 100  # repeated draws before the first unseen assignment is taken in order
 
 
@@ -57,11 +58,11 @@ class Search:
                 if not isinstance(declared.domain, Choices):
                     message = "is a range, which a grid cannot enumerate; use random or tpe search"
                     raise ValueError(f"{declared.key} {message}")
-        elif policy.strategy == "tpe":
+        elif policy.strategy in LEARNING:
             try:
                 import optuna
             except ImportError as error:
-                message = "tpe search needs Optuna: install age-ml[tpe]"
+                message = f"{policy.strategy} search needs Optuna: install age-ml[tpe]"
                 raise ValueError(message) from error
             self.proposer = f"tpe@optuna-{optuna.__version__}"
         self.plans = {plan.fingerprint: plan for plan in plans}
@@ -77,10 +78,12 @@ class Search:
     def ask(self) -> Proposal | None:
         """The next proposal, or None when none is left or the current batch is unfinished."""
         adaptive = self.policy.turns == "adaptive"
-        learning = adaptive or self.policy.strategy == "tpe" or self.policy.stop_after is not None
+        learning = (
+            adaptive or self.policy.strategy in LEARNING or self.policy.first_folds is not None
+        )
         while self.offered:
             position = len(self.history) - len(self.offered)
-            if self.policy.stop_after is not None and not self._closed(position):
+            if self.policy.first_folds is not None and not self._closed(position):
                 return None
             key, proposal = self.offered.popleft()
             if key not in self.scores:
@@ -172,7 +175,7 @@ class Search:
             seed = int.from_bytes(hashlib.sha256(coordinates).digest()[:4])
             generator = random.Random(seed)
             for draw in range(DRAWS):
-                if draw == 0 and self.policy.strategy == "tpe":
+                if draw == 0 and self.policy.strategy in LEARNING:
                     values = self._estimate(name, seed, closed)
                 else:
                     values = tuple(_draw(d.domain, generator) for d in domains)

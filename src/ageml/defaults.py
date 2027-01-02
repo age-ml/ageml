@@ -30,11 +30,12 @@ REPEATS = 1
 # search
 SEARCH_STRATEGY: Final = "grid"
 SEARCH_BATCH = 4
-TURNS: Final = "equal"
+TURNS = None  # equal, unless the strategy is guided
 PRIORITIZER: Final = "llm"  # if there is one; otherwise plans take turns in their seeded order
 SHORTLIST = None  # as many plans as EXPLORATION leaves
 EXPLORATION = 0.25
-STOP_AFTER = None  # every configuration is tried on all folds
+STOP_AFTER = None  # never, unless the strategy is guided
+GUIDED_STOP_AFTER = 5  # a third less to compute, and the same winners, in the benchmarks
 
 # execution
 WORKERS = 1

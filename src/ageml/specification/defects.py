@@ -88,7 +88,7 @@ def bound_defects(spec: BoundSpecification) -> Iterator[Issue]:
     yield from _target_defects(spec.task, spec.columns)
     yield from _column_defects(spec.columns)
     fits = spec.evaluation.folds * len(spec.seeds.estimator)
-    if (first := spec.search.stop_after) is not None and first >= fits:
+    if (first := spec.search.first_folds) is not None and first >= fits:
         message = f"leaves nothing to save: each configuration has {fits} folds in all"
         yield Issue(path="search.stop_after", message=message)
     if (metric := METRICS.get(spec.evaluation.metric)) is None:
