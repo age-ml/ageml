@@ -516,13 +516,19 @@ continue.
 
 `tpe` proposes `batch` configurations at a time and waits for all of them before learning.
 Small batches learn sooner; batches smaller than `execution.workers` can leave workers idle.
-`batch` does not affect the other strategies, unless turns are adaptive.
+`batch` does not affect the other strategies, unless turns are adaptive or `stop_after` is set.
 
 With `turns: adaptive`, under any strategy, plans that score well get more turns. Each plan is
 tried once; then turns are shared in proportion to 1, 1/2, 1/3 and so on, from the plan with the
 best validation score down. No plan is given up, places are updated after every `batch`, and a plan
 that only failed comes last. Set `budget.plans` well below `budget.trials` with it: with one trial
 for each plan it changes nothing. The default, `equal`, gives every plan as many turns.
+
+With `stop_after: 5`, under any strategy, a configuration is compared after five folds with the best
+one of the batches before. If it is worse on those folds by more than two standard errors of the
+difference, it is given up: the other folds are not run, it is reported as `stopped` and has no
+score. Folds after the fifth wait for the comparison. It needs more folds than that, counting those
+of every estimator seed, and is off by default. A high number is safer and saves less.
 
 With template source, the same specification, data and library versions propose the same
 configurations whatever the number of workers, as long as fits give the same scores and

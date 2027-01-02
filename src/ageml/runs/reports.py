@@ -43,7 +43,16 @@ from ageml.specification import (
 
 FILE_REPEATS = "repeats.json"  # marks a folder holding one run per repeat
 
-type Status = Literal["complete", "failed", "incomplete"]
+type Status = Literal["complete", "failed", "incomplete", "stopped"]
+
+
+class Stop(Record):
+    """Why a configuration was given up: it was clearly worse on the folds that both had."""
+
+    configuration: str
+    rival: str  # the best configuration of the batches before
+    scores: tuple[float, ...]  # one for each of those folds, as in `rival_scores`
+    rival_scores: tuple[float, ...]
 
 
 class Request(Record):
@@ -76,7 +85,10 @@ class TrialReport(Record):
 
 
 class ConfigurationReport(Record):
-    """A configuration has a score only after every declared seed and fold succeeded."""
+    """A configuration has a score only after every declared seed and fold succeeded.
+
+    One that was stopped has none, even if a fold of every kind was kept from an earlier run.
+    """
 
     configuration: Configuration
     plan: PipelinePlan
@@ -85,6 +97,7 @@ class ConfigurationReport(Record):
     verification: VerificationReport
     status: Status
     score: float | None
+    stop: Stop | None
     trials: tuple[TrialReport, ...]
 
 
@@ -211,14 +224,16 @@ def read_run(directory: Path) -> RunReport:
     def configuration_report(configuration: Configuration) -> ConfigurationReport:
         trials = tuple(trial_report(spec) for spec in store.trials(configuration.fingerprint))
         revision = store.get_object(configuration.revision, CodeRevision)
+        stop = store.find(f"stop/{configuration.fingerprint}", Stop)
         return ConfigurationReport(
             configuration=configuration,
             plan=store.get_object(configuration.plan, PipelinePlan),
             revision=revision,
             source=store.get_artifact(revision.source_digest).decode(),
             verification=store.get_object(configuration.verification, VerificationReport),
-            status=combine([trial.status for trial in trials]),
-            score=aggregate([trial.score for trial in trials]),
+            status="stopped" if stop else combine([trial.status for trial in trials]),
+            score=None if stop else aggregate([trial.score for trial in trials]),
+            stop=stop,
             trials=trials,
         )
 

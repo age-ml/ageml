@@ -34,6 +34,7 @@ TURNS: Final = "equal"
 PRIORITIZER: Final = "llm"  # if there is one; otherwise plans take turns in their seeded order
 SHORTLIST = None  # as many plans as EXPLORATION leaves
 EXPLORATION = 0.25
+STOP_AFTER = None  # every configuration is tried on all folds
 
 # execution
 WORKERS = 1

@@ -69,21 +69,25 @@ class Search:
         self.history: list[tuple[Key, Proposal]] = []
         self.seen: set[Key] = set()
         self.scores: dict[Key, float | None] = {}
+        self.partial: dict[Key, tuple[int, float]] = {}  # folds and mean of those given up
         for proposal in recorded:
             self._add(proposal)
         self.offered = deque(self.history)
 
     def ask(self) -> Proposal | None:
         """The next proposal, or None when none is left or the current batch is unfinished."""
+        adaptive = self.policy.turns == "adaptive"
+        learning = adaptive or self.policy.strategy == "tpe" or self.policy.stop_after is not None
         while self.offered:
+            position = len(self.history) - len(self.offered)
+            if self.policy.stop_after is not None and not self._closed(position):
+                return None
             key, proposal = self.offered.popleft()
             if key not in self.scores:
                 return proposal
-        adaptive = self.policy.turns == "adaptive"
-        learning = adaptive or self.policy.strategy == "tpe"
         batch = self.policy.batch if learning else 1
         closed = len(self.history) - len(self.history) % batch
-        if learning and any(key not in self.scores for key, _ in self.history[:closed]):
+        if learning and not self._closed(closed):
             return None
         counts = dict.fromkeys(self.plans, 0)
         for (name, _), _ in self.history:
@@ -112,6 +116,20 @@ class Search:
             del self.plans[name]  # its space is covered
         return None
 
+    def _closed(self, position: int) -> bool:
+        """Whether every batch before that of a position has all its answers."""
+        start = position - position % self.policy.batch
+        return all(key in self.scores for key, _ in self.history[:start])
+
+    def rival(self, proposal: Proposal) -> Proposal | None:
+        """The best of the batches before that of a proposal, whatever else has finished since."""
+        keys = [key for key, _ in self.history]
+        position = keys.index(identify(proposal.plan.fingerprint, proposal.bindings))
+        sign = 1 if self.greater_is_better else -1
+        earlier = self.history[: position - position % self.policy.batch]
+        scored = [(sign * s, p) for k, p in earlier if (s := self.scores.get(k)) is not None]
+        return max(scored, key=lambda pair: pair[0])[1] if scored else None
+
     def _ranks(self, closed: int) -> dict[str, int]:
         """Place plans by their best score in closed batches; equal ones share a place."""
         sign = 1 if self.greater_is_better else -1
@@ -129,6 +147,11 @@ class Search:
     def tell(self, proposal: Proposal, score: float | None) -> None:
         """Report the aggregate of a complete group, or None if it can never have one."""
         self.scores[identify(proposal.plan.fingerprint, proposal.bindings)] = score
+
+    def give_up(self, proposal: Proposal, folds: int, mean: float) -> None:
+        """Report a proposal that was stopped: worse than complete ones, but not all alike."""
+        self.tell(proposal, None)
+        self.partial[identify(proposal.plan.fingerprint, proposal.bindings)] = folds, mean
 
     def drop(self, plan: str) -> None:
         """Stop proposing a plan that cannot run; what it was waiting for will not come."""
@@ -191,7 +214,15 @@ class Search:
                 for i, (d, binding) in enumerate(zip(domains, proposal.bindings, strict=True))
             }
             study.add_trial(
-                create_trial(state=state, value=score, params=params, distributions=distributions)
+                create_trial(
+                    state=state,
+                    value=score,
+                    params=params,
+                    distributions=distributions,
+                    intermediate_values=dict([self.partial[key]])
+                    if state == TrialState.PRUNED and key in self.partial
+                    else {},
+                )
             )
         chosen = study.ask(fixed_distributions=distributions).params
         return tuple(

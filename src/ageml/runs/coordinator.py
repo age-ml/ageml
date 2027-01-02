@@ -1,12 +1,15 @@
 """The coordinator: admission, dispatch, commits and recovery of one run."""
 
+import math
 import time
 from collections import deque
 from collections.abc import Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from statistics import fmean, stdev
 from typing import Any
 
+from ageml.components import METRICS
 from ageml.domain import (
     Binding,
     CodeRevision,
@@ -27,13 +30,14 @@ from ageml.pipelines import (
     validate_plan,
     verify,
 )
-from ageml.runs.reports import fold_status
+from ageml.runs.reports import Stop, fold_status
 from ageml.runs.session import UNTRUSTED, Session, confirmed
 from ageml.runs.store import AttemptState, RunState, RunStore
 from ageml.runs.trials import Identities, trial_specs
 from ageml.search import Key, Proposal, Search, identify
 
 REFIT_FITS = 1  # always reserved, so a search cannot consume the final refit
+CLEARLY = 2.0  # standard errors by which a configuration is worse, fold by fold, to be given up
 
 
 @dataclass(frozen=True)
@@ -56,6 +60,12 @@ class Group:
 
     proposal: Proposal
     trials: dict[str, list[float | None]]
+    rival: str | None = None  # the configuration to be compared with before all folds are run
+    held: list[Task] = field(default_factory=list)  # what runs only if the comparison goes well
+
+    @property
+    def scores(self) -> list[float | None]:
+        return [score for folds in self.trials.values() for score in folds]
 
     @property
     def score(self) -> float | None:
@@ -145,7 +155,7 @@ class Coordinator:
     def _affordable(self, fits: int) -> bool:
         """Queued and waiting work and the refit hold reservations; attempts consumed theirs."""
         limit = self.request.budget.fits
-        waiting = len(self.waiting) * self._group
+        waiting = len(self.waiting) * self._group + sum(len(g.held) for g in self.groups.values())
         return limit is None or self.fits + len(self.queue) + waiting + fits + REFIT_FITS <= limit
 
     @property
@@ -242,10 +252,13 @@ class Coordinator:
         self.store.put_artifact(factory.source.encode())
         self.store.admit(configuration, trials, (plan, factory.revision, factory.verification))
         self._join(configuration, trials, plan)
-        self.queue.extend(
-            Task(configuration.fingerprint, trial, fold, factory.source)
-            for trial in trials
-            for fold in range(len(self.partition.folds))
+        self._plan(
+            configuration.fingerprint,
+            [
+                Task(configuration.fingerprint, trial, fold, factory.source)
+                for trial in trials
+                for fold in range(len(self.partition.folds))
+            ],
         )
         self.session.emit("configuration-admitted", configuration.fingerprint)
 
@@ -297,25 +310,74 @@ class Coordinator:
     ) -> None:
         """Expect every fold of every seed from an admitted configuration."""
         folds = len(self.partition.folds)
-        self.groups[configuration.fingerprint] = Group(
-            Proposal(plan=plan, bindings=configuration.bindings),
-            {trial.fingerprint: [None] * folds for trial in trials},
-        )
+        proposal = Proposal(plan=plan, bindings=configuration.bindings)
+        group = Group(proposal, {trial.fingerprint: [None] * folds for trial in trials})
+        if self.request.search.stop_after is not None and (best := self.search.rival(proposal)):
+            key = identify(best.plan.fingerprint, best.bindings)
+            group.rival = next(
+                name
+                for name, g in self.groups.items()
+                if identify(g.proposal.plan.fingerprint, g.proposal.bindings) == key
+            )
+        self.groups[configuration.fingerprint] = group
         self.admitted.add(identify(configuration.plan, configuration.bindings))
         self.trials += len(trials)
 
+    def _plan(self, configuration: str, tasks: Sequence[Task]) -> None:
+        """Queue fits, but hold back those that wait for a comparison with the best."""
+        group, first = self.groups[configuration], self.request.search.stop_after
+        if group.rival is None or first is None:
+            self.queue.extend(tasks)
+            return
+        folds, trials = len(self.partition.folds), [*group.trials]
+        for task in tasks:
+            place = trials.index(task.trial.fingerprint) * folds + task.fold
+            (self.queue if place < first else group.held).append(task)
+
     def _scored(self, configuration: str, trial: str, fold: int, score: float) -> None:
-        """Observe a configuration once, when its last fold arrives."""
+        """Observe a configuration once, when its last fold arrives or it is given up."""
         group = self.groups[configuration]
         group.trials[trial][fold] = score
-        if (total := group.score) is not None:
+        self._compare(configuration)
+        if configuration not in self.dropped and (total := group.score) is not None:
             self.search.tell(group.proposal, total)
+
+    def _compare(self, configuration: str) -> None:
+        """After its first folds, give up a configuration clearly worse than its rival on them."""
+        group, first = self.groups[configuration], self.request.search.stop_after
+        if group.rival is None or first is None or configuration in self.dropped:
+            return
+        scores = [score for score in group.scores[:first] if score is not None]
+        if len(scores) < first:
+            return
+        rival = [score for score in self.groups[group.rival].scores[:first] if score is not None]
+        sign = 1 if METRICS[self.request.evaluation.metric].greater_is_better else -1
+        gains = [sign * (mine - best) for mine, best in zip(scores, rival, strict=True)]
+        if fmean(gains) < 0 and fmean(gains) + CLEARLY * stdev(gains) / math.sqrt(first) < 0:
+            role = f"stop/{configuration}"
+            if self.store.find(role, Stop) is None:  # a resumed run comes to the same conclusion
+                stop = Stop(
+                    configuration=configuration,
+                    rival=group.rival,
+                    scores=tuple(scores),
+                    rival_scores=tuple(rival),
+                )
+                self.store.commit({role: stop})
+            self._release(configuration)
+            self.search.give_up(group.proposal, first, fmean(scores))
+        else:
+            self.queue.extend(group.held)
+            group.held, group.rival = [], None
+
+    def _release(self, configuration: str) -> None:
+        self.dropped.add(configuration)
+        self.groups[configuration].held = []
+        self.queue = deque(t for t in self.queue if t.configuration != configuration)
 
     def _drop(self, configuration: str) -> None:
         """Release what a group still reserves, since it can no longer have an aggregate."""
         if configuration not in self.dropped:
-            self.dropped.add(configuration)
-            self.queue = deque(t for t in self.queue if t.configuration != configuration)
+            self._release(configuration)
             self.search.tell(self.groups[configuration].proposal, None)
 
     def _failed_state(self, failure: Failure) -> AttemptState:
@@ -363,10 +425,12 @@ class Coordinator:
                         self._scored(
                             configuration.fingerprint, trial.fingerprint, fold, result.score
                         )
+            if configuration.fingerprint in self.dropped:
+                continue
             if failed or not self._affordable(len(tasks)):
                 self._drop(configuration.fingerprint)
             else:
-                self.queue.extend(tasks)
+                self._plan(configuration.fingerprint, tasks)
 
 
 def abandon_running(store: RunStore) -> None:

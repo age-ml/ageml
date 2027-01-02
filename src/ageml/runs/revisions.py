@@ -210,6 +210,8 @@ def _admission(
     )
     trials = trial_specs(configuration, found.plan, identities, request.seeds)
     attempts, work = _retain(report, configuration, trials, found.trials, request, target)
+    if found.stop and not work.reasons and request.evaluation == report.request.evaluation:
+        work = work.model_copy(update={"fits": 0})  # it will be given up again
     return Admission(configuration, trials, found.plan, current, attempts, work)
 
 

@@ -56,6 +56,11 @@ class SearchPolicy(Record):
     exploration: float = Field(
         default=defaults.EXPLORATION, gt=0, le=1
     )  # share of turns for all plans
+    # Folds after which a configuration clearly worse than the best is given up; none for never.
+    # Left out of records when unset, or the digests of older runs would not match.
+    stop_after: Annotated[int, Field(ge=2)] | None = Field(
+        default=defaults.STOP_AFTER, exclude_if=lambda value: value is None
+    )
 
 
 class GenerationPolicy(Record):

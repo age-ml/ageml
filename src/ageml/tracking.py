@@ -22,7 +22,7 @@ EXPERIMENT = "age-ml"  # for runs whose specification has no name
 RUN_TAG = "ageml.run_id"
 CONFIGURATION_TAG = "ageml.configuration"
 NAME, NOTE = "mlflow.runName", "mlflow.note.content"
-STATUS = {"complete": "FINISHED", "failed": "FAILED", "incomplete": "KILLED"}
+STATUS = {"complete": "FINISHED", "failed": "FAILED", "incomplete": "KILLED", "stopped": "KILLED"}
 RUN_STATUS = {"running": "RUNNING", "interrupted": "KILLED"}  # any other state is FINISHED
 QUIET = {
     "MLFLOW_DISABLE_TELEMETRY": "true",
@@ -129,6 +129,7 @@ def _settings(request: Request, dataset: DatasetSnapshot) -> dict[str, object]:
         "task": request.task,
         "search": request.search.strategy,
         "turns": request.search.turns,
+        "stop_after": request.search.stop_after,
         "prioritizer": request.search.prioritizer,
         "source": request.generation.source,
         "trials": request.budget.trials,

@@ -121,7 +121,7 @@ def run(result: "RunReport") -> int:
     print(f"state: {result.state} ({result.reason})")
     for reason in result.planning.ignored if result.planning else ():
         print(f"ignored {reason}")
-    for status in ("complete", "failed", "incomplete"):
+    for status in ("complete", "stopped", "failed", "incomplete"):
         count = sum(c.status == status for c in result.configurations)
         print(f"{status} configurations: {count}")
     if result.best is None:
