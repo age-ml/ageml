@@ -50,7 +50,10 @@ def _serve(request: Any, source: BufferedReader, sink: BinaryIO, folder: Path) -
     # The coordinator sends nothing during a fit: the end of its input means it left or cancelled.
     watcher = Thread(target=_watch, args=(source, gone), daemon=True)
     watcher.start()
-    with tempfile.TemporaryDirectory(dir=folder, prefix="job-") as directory:
+    # Windows keeps files of a stopped fit open for a moment; what is left goes with the container.
+    with tempfile.TemporaryDirectory(
+        dir=folder, prefix="job-", ignore_cleanup_errors=True
+    ) as directory:
         workspace = Path(directory)
         for name, kept in files.items():
             os.link(folder / kept, workspace / name)
